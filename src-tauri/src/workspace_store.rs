@@ -811,6 +811,10 @@ fn markdown_asset_path(note_relative_path: &str, asset_relative_path: &str) -> R
     Ok(relative)
 }
 
+pub fn editor_asset_directory(project_path: &Path) -> PathBuf {
+    project_path.join(ASSETS_DIRECTORY_NAME)
+}
+
 pub fn import_editor_image(
     project_path: &Path,
     source_path: Option<&Path>,
@@ -846,7 +850,7 @@ pub fn import_editor_image(
         (None, None) => return Err("没有可插入的图片".into()),
     };
 
-    let assets = project_path.join(ASSETS_DIRECTORY_NAME);
+    let assets = editor_asset_directory(project_path);
     fs::create_dir_all(&assets).map_err(|error| error.to_string())?;
     let file_name = unique_image_name(&assets, &stored_name);
     let destination = assets.join(&file_name);
@@ -856,6 +860,45 @@ pub fn import_editor_image(
         markdown_path: markdown_asset_path(note_relative_path, &asset_relative)?,
         absolute_path: destination.to_string_lossy().into_owned(),
     })
+}
+
+pub fn export_editor_image(
+    project_path: &Path,
+    source_path: Option<&Path>,
+    bytes: Option<&[u8]>,
+    destination: &Path,
+) -> Result<(), String> {
+    if destination.as_os_str().is_empty() || destination.file_name().is_none() {
+        return Err("导出路径无效".into());
+    }
+    let project = project_path
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if let Some(source) = source_path {
+        let source = source.canonicalize().map_err(|_| "找不到图片".to_string())?;
+        if !source.starts_with(&project) || !source.is_file() {
+            return Err("只能导出当前项目中的图片".into());
+        }
+        ensure_parent(destination)?;
+        fs::copy(source, destination).map_err(|error| error.to_string())?;
+        return Ok(());
+    }
+    let bytes = bytes.ok_or_else(|| "没有可导出的图片".to_string())?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_EDITOR_IMAGE_BYTES {
+        return Err("图片为空或超过 32MB".into());
+    }
+    ensure_parent(destination)?;
+    fs::write(destination, bytes).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn ensure_parent(destination: &Path) -> Result<(), String> {
+    if let Some(parent) = destination.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 fn unique_image_name(directory: &Path, file_name: &str) -> String {
@@ -3051,6 +3094,23 @@ mod tests {
 
         assert!(import_editor_image(&project, None, Some(b"nope"), Some("notes.md"), "note.md").is_err());
         assert!(import_editor_image(&project, None, Some(b"x"), Some("shot.png"), "../note.md").is_err());
+
+        let outside = test_directory("editor-image-outside");
+        fs::write(&outside, b"secret").expect("write outside file");
+        let exported = project.join("exported.png");
+        assert!(export_editor_image(&project, Some(&outside), None, &exported).is_err());
+        assert!(export_editor_image(
+            &project,
+            Some(&project.join(".assets/Cover-Photo.png")),
+            None,
+            &exported
+        )
+        .is_ok());
+        assert_eq!(fs::read(&exported).expect("read export"), b"png-bytes");
+        let byte_export = project.join("pasted.png");
+        assert!(export_editor_image(&project, None, Some(b"bytes"), &byte_export).is_ok());
+        assert_eq!(fs::read(&byte_export).expect("read pasted export"), b"bytes");
+        fs::remove_file(&outside).expect("remove outside file");
 
         fs::remove_dir_all(project).expect("remove temp project");
     }

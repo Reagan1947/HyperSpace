@@ -121,6 +121,60 @@ pub fn reveal_in_finder(project_path: &Path, local_path: &str) -> Result<(), Str
     spawn(finder_command(&path)).map_err(|error| format!("无法在 Finder 中打开：{error}"))
 }
 
+fn web_url(raw: &str) -> Result<&str, String> {
+    let url = raw.trim();
+    let scheme = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+    let https = scheme.starts_with("https://");
+    let http = url.len() >= 7 && url[..7].eq_ignore_ascii_case("http://");
+    if !https && !http {
+        return Err("只能打开网页链接".into());
+    }
+    if url.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
+        return Err("链接无效".into());
+    }
+    let rest = if https { &url["https://".len()..] } else { &url["http://".len()..] };
+    if rest.is_empty() {
+        return Err("链接无效".into());
+    }
+    Ok(url)
+}
+
+fn browser_command(url: &str) -> Result<LaunchSpec, String> {
+    let url = web_url(url)?;
+    #[cfg(target_os = "macos")]
+    {
+        return Ok(LaunchSpec {
+            program: "open",
+            args: vec![OsString::from(url)],
+        });
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        return Ok(LaunchSpec {
+            program: "cmd",
+            args: vec![
+                OsString::from("/C"),
+                OsString::from("start"),
+                OsString::from(""),
+                OsString::from(url),
+            ],
+        });
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Ok(LaunchSpec {
+            program: "xdg-open",
+            args: vec![OsString::from(url)],
+        })
+    }
+}
+
+pub fn open_external_url(url: &str) -> Result<(), String> {
+    spawn(browser_command(url)?).map_err(|error| format!("无法在浏览器中打开：{error}"))
+}
+
 pub fn open_in_terminal(project_path: &Path, local_path: &str) -> Result<(), String> {
     let path = workspace_store::resolve_existing_project_path(project_path, local_path)
         .map_err(|error| format!("无法在终端打开：{error}"))?;
@@ -216,5 +270,16 @@ mod tests {
             .expect_err("reject absolute path");
 
         fs::remove_dir_all(project).expect("remove temp project");
+    }
+
+    #[test]
+    fn browser_opens_only_web_urls() {
+        let command = browser_command("  https://example.com/docs ").expect("https");
+        assert_eq!(command.args.last().map(|arg| arg.to_string_lossy().into_owned()), Some("https://example.com/docs".into()));
+        browser_command("http://example.com").expect("http");
+        assert!(browser_command("javascript:alert(1)").is_err());
+        assert!(browser_command("file:///etc/passwd").is_err());
+        assert!(browser_command("https://").is_err());
+        assert!(browser_command("https://example.com/a b").is_err());
     }
 }

@@ -1,4 +1,5 @@
-/** Primer Octicons 16px drawings. Vditor paints toolbar icons from SVG markup. */
+/** Primer Octicons 16px drawings, plus our own reading-mode icon, whose thin
+    lines carry a stroke to match their weight. Vditor paints toolbar icons from SVG markup. */
 import boldIcon from "@primer/octicons/build/svg/bold-16.svg?raw";
 import codeIcon from "@primer/octicons/build/svg/code-16.svg?raw";
 import codeSquareIcon from "@primer/octicons/build/svg/code-square-16.svg?raw";
@@ -17,6 +18,7 @@ import strikethroughIcon from "@primer/octicons/build/svg/strikethrough-16.svg?r
 import tableIcon from "@primer/octicons/build/svg/table-16.svg?raw";
 import tasklistIcon from "@primer/octicons/build/svg/tasklist-16.svg?raw";
 import undoIcon from "@primer/octicons/build/svg/undo-16.svg?raw";
+import readingModeIcon from "./assets/icons/reading-mode.svg?raw";
 
 const octicon = (svg: string) =>
   svg.replace("<svg ", '<svg class="hs-toolbar-icon" aria-hidden="true" focusable="false" fill="currentColor" ');
@@ -41,6 +43,7 @@ export const vditorToolbarIcons: Record<string, string> = {
   redo: octicon(redoIcon),
   "edit-mode": octicon(pencilIcon),
   both: octicon(columnsIcon),
+  "reading-mode": octicon(readingModeIcon),
 };
 
 type ToolbarEntry = string | {

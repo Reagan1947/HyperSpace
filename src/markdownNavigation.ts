@@ -1,3 +1,5 @@
+import { stripLineComment } from "./noteComments";
+
 export interface MarkdownHeading {
   id: string;
   level: 1 | 2 | 3 | 4 | 5 | 6;
@@ -34,7 +36,9 @@ export function parseMarkdownHeadings(markdown: string): MarkdownHeading[] {
   let fence: { marker: "`" | "~"; length: number } | null = null;
 
   const pushHeading = (level: MarkdownHeading["level"], raw: string, line: number) => {
-    const text = plainHeadingText(raw);
+    // A heading that is only a comment keeps its text: the editor still shows it.
+    const text = plainHeadingText(stripLineComment(raw))
+      || plainHeadingText(raw.replace(/<!--\s*(.*?)\s*-->/g, "$1"));
     if (!text) return;
     const base = slugify(text);
     const count = slugCounts.get(base) ?? 0;
@@ -99,6 +103,21 @@ export function headingSiblings(headings: MarkdownHeading[], headingId: string) 
   return headings.filter((heading) =>
     heading.level === target.level && heading.parentId === target.parentId
   );
+}
+
+export function matchesHeadingAnchor(id: string, text: string, anchor: string) {
+  let decoded = anchor.trim().replace(/^#/, "");
+  try {
+    decoded = decodeURIComponent(decoded);
+  } catch {
+    /* keep the raw fragment when it is not valid percent-encoding */
+  }
+  decoded = decoded.trim();
+  if (!decoded) return false;
+  const needle = decoded.toLocaleLowerCase();
+  if (id.toLocaleLowerCase() === needle || text.toLocaleLowerCase() === needle) return true;
+  const slug = slugify(decoded);
+  return id.toLocaleLowerCase() === slug || slugify(text) === slug;
 }
 
 export function headingLabelFromElement(element: HTMLElement) {

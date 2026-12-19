@@ -7,6 +7,7 @@
 - 统一的笔记、文件夹和文件内容树，支持键盘导航、展开折叠、内联重命名和拖拽整理
 - 文件夹与文件块嵌入笔记
 - 页面和正文编辑
+- `// 注释`：写在行首或行尾，阅读模式不展示，在 Markdown 文件中存为 `<!-- // 注释 -->`；`// TODO: 内容` 会汇总到底部 todo 面板，点击可跳转
 - 本地搜索与页面跳转原型
 - 笔记按独立 Markdown 和无损文档 sidecar 持久化，支持旧版 `workspace.json` 自动迁移
 - 真实 Git 状态、提交与历史查看
@@ -14,13 +15,11 @@
 - PDF 导入与 Git LFS 跟踪
 - 本地全文索引，可搜索笔记正文、文件名、路径和标签
 - `hyperspace://` 桌面 Deep Link 协议注册
-- Cursor SDK AI Chat，可基于当前页面与项目文件进行只读问答、总结和待办提取
 - Web 环境下使用 LocalStorage 作为开发回退
 
 ## 环境要求
 
 - Node.js 20+
-- Cursor SDK AI 功能要求 Node.js 22.13+，首次使用时在 AI Chat 面板登录 Cursor
 - Rust stable
 - 当前平台对应的 Tauri 系统依赖
 

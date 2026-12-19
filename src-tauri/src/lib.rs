@@ -1,5 +1,4 @@
 mod app_settings;
-mod ai_service;
 mod fs_open;
 mod fs_watch;
 mod git_service;
@@ -32,6 +31,7 @@ const MENU_SETTINGS_TERMINAL: &str = "settings-terminal";
 const MENU_SETTINGS_FILES: &str = "settings-files";
 const MENU_SETTINGS_TAGS: &str = "settings-tags";
 const MENU_PROJECT_SETTINGS: &str = "project-settings";
+const MENU_DEVTOOLS: &str = "devtools";
 const OPEN_FOLDER_REQUESTED_EVENT: &str = "open-folder-requested";
 const SETTINGS_NAVIGATE_EVENT: &str = "settings-navigate";
 const NEW_PROJECT_WINDOW_LABEL: &str = "new-project";
@@ -236,8 +236,15 @@ fn require_current_project(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 fn allow_project_assets(app: &AppHandle, project_path: &Path) {
-    if let Err(error) = app.asset_protocol_scope().allow_directory(project_path, true) {
+    let scope = app.asset_protocol_scope();
+    if let Err(error) = scope.allow_directory(project_path, true) {
         eprintln!("Failed to grant asset access for project: {error}");
+    }
+    // A recursive project grant does not match `.assets`: on Unix the asset
+    // scope requires a leading dot to appear literally in the pattern.
+    let assets = workspace_store::editor_asset_directory(project_path);
+    if let Err(error) = scope.allow_directory(&assets, true) {
+        eprintln!("Failed to grant asset access for images: {error}");
     }
 }
 
@@ -309,6 +316,23 @@ fn import_editor_image(
 }
 
 #[tauri::command]
+fn export_editor_image(
+    app: AppHandle,
+    source_path: Option<String>,
+    bytes: Option<Vec<u8>>,
+    destination: String,
+) -> Result<(), String> {
+    let project_path = require_current_project(&app)?;
+    fs_watch::quiet_watch(&app);
+    workspace_store::export_editor_image(
+        &project_path,
+        source_path.as_deref().map(Path::new),
+        bytes.as_deref(),
+        Path::new(&destination),
+    )
+}
+
+#[tauri::command]
 fn import_pdf(app: AppHandle, source_path: String) -> Result<git_service::ImportedFile, String> {
     let project_path = require_current_project(&app)?;
     let toolchain = project_settings::resolve_git_toolchain(&app, &project_path)?;
@@ -363,6 +387,11 @@ fn reveal_in_finder(app: AppHandle, local_path: String) -> Result<(), String> {
 #[tauri::command]
 fn open_in_terminal(app: AppHandle, local_path: String) -> Result<(), String> {
     fs_open::open_in_terminal(&require_current_project(&app)?, &local_path)
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    fs_open::open_external_url(&url)
 }
 
 #[tauri::command]
@@ -529,6 +558,23 @@ async fn open_project_settings_window(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+fn toggle_devtools(app: &AppHandle) {
+    let label = app
+        .webview_windows()
+        .into_iter()
+        .find(|(_, window)| window.is_focused().unwrap_or(false))
+        .map(|(label, _)| label)
+        .unwrap_or_else(|| "main".to_string());
+    let Some(window) = app.get_webview_window(&label) else {
+        return;
+    };
+    if window.is_devtools_open() {
+        window.close_devtools();
+    } else {
+        window.open_devtools();
+    }
+}
+
 fn build_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let settings_item = MenuItemBuilder::with_id(MENU_SETTINGS, "Settings…")
         .accelerator("CmdOrCtrl+,")
@@ -582,10 +628,16 @@ fn build_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
         .text(MENU_SETTINGS_TAGS, "标签管理")
         .build()?;
 
+    let devtools_item = MenuItemBuilder::with_id(MENU_DEVTOOLS, "开发者工具")
+        .accelerator("CmdOrCtrl+Option+I")
+        .build(app)?;
+
     let window_submenu = SubmenuBuilder::new(app, "Window")
         .minimize()
         .separator()
         .close_window()
+        .separator()
+        .item(&devtools_item)
         .build()?;
 
     MenuBuilder::new(app)
@@ -654,6 +706,8 @@ pub fn run() {
                             eprintln!("Failed to open project settings window: {error}");
                         }
                     });
+                } else if event.id().as_ref() == MENU_DEVTOOLS {
+                    toggle_devtools(app);
                 }
             });
 
@@ -674,6 +728,7 @@ pub fn run() {
             git_push,
             search_workspace,
             import_editor_image,
+            export_editor_image,
             import_pdf,
             create_workspace_entry,
             rename_workspace_entry,
@@ -681,6 +736,7 @@ pub fn run() {
             move_workspace_entry,
             reveal_in_finder,
             open_in_terminal,
+            open_external_url,
             get_project_settings,
             save_project_settings,
             get_app_settings,
@@ -689,7 +745,6 @@ pub fn run() {
             import_ssh_key,
             generate_ssh_key,
             delete_ssh_key,
-            ai_service::cursor_sdk_request,
             terminal_service::terminal_start,
             terminal_service::terminal_write,
             terminal_service::terminal_resize,

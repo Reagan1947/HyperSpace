@@ -49,6 +49,24 @@ impl Default for FilesSettings {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorSettings {
+    #[serde(default = "default_inline_code_highlight")]
+    pub inline_code_highlight: bool,
+    #[serde(default = "default_code_block_line_numbers")]
+    pub code_block_line_numbers: bool,
+}
+
+impl Default for EditorSettings {
+    fn default() -> Self {
+        Self {
+            inline_code_highlight: default_inline_code_highlight(),
+            code_block_line_numbers: default_code_block_line_numbers(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -56,6 +74,8 @@ pub struct AppSettings {
     pub terminal: TerminalSettings,
     #[serde(default)]
     pub files: FilesSettings,
+    #[serde(default)]
+    pub editor: EditorSettings,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -74,6 +94,14 @@ fn default_terminal_font_size() -> u32 {
 }
 
 fn default_exclude_hidden() -> bool {
+    true
+}
+
+fn default_inline_code_highlight() -> bool {
+    true
+}
+
+fn default_code_block_line_numbers() -> bool {
     true
 }
 
@@ -340,6 +368,20 @@ mod tests {
         assert!(settings.files.exclude_hidden);
         assert!(settings.files.visible_hidden_entries.is_empty());
         assert_eq!(settings.terminal.font_family, "Menlo");
+    }
+
+    #[test]
+    fn editor_settings_default_on_and_keep_explicit_values() {
+        let legacy: AppSettings = serde_json::from_str("{}").expect("deserialize legacy settings");
+        assert!(legacy.editor.inline_code_highlight);
+        assert!(legacy.editor.code_block_line_numbers);
+
+        let settings: AppSettings =
+            serde_json::from_str(r#"{"editor":{"codeBlockLineNumbers":false}}"#)
+                .expect("deserialize editor settings");
+        let settings = normalize(settings);
+        assert!(settings.editor.inline_code_highlight);
+        assert!(!settings.editor.code_block_line_numbers);
     }
 
     #[test]

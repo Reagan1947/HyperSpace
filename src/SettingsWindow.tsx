@@ -26,7 +26,7 @@ import {
   type WorkspaceTagsSnapshot,
 } from "./workspaceTags";
 
-type SettingsPaneId = "terminal" | "files" | "tags";
+type SettingsPaneId = "editor" | "terminal" | "files" | "tags";
 type SettingsGroupId = "appearance" | "workspace";
 
 type SettingsPane = {
@@ -44,6 +44,12 @@ type SettingsGroup = {
 };
 
 const SETTINGS_PANES: Record<SettingsPaneId, SettingsPane> = {
+  editor: {
+    id: "editor",
+    title: "编辑器",
+    description: "行内代码与代码块",
+    keywords: ["editor", "markdown", "编辑器", "行内代码", "inline code", "着色", "高亮", "代码块", "code block", "行号", "line number"],
+  },
   terminal: {
     id: "terminal",
     title: "终端",
@@ -69,7 +75,7 @@ const SETTINGS_GROUPS: SettingsGroup[] = [
     id: "appearance",
     title: "外观",
     keywords: ["appearance", "look", "外观", "显示", "display"],
-    panes: [SETTINGS_PANES.terminal],
+    panes: [SETTINGS_PANES.editor, SETTINGS_PANES.terminal],
   },
   {
     id: "workspace",
@@ -89,7 +95,7 @@ function isTauri() {
 
 function initialPane(): SettingsPaneId {
   const section = new URLSearchParams(window.location.search).get("section");
-  if (section === "tags" || section === "files" || section === "terminal") return section;
+  if (section === "editor" || section === "tags" || section === "files" || section === "terminal") return section;
   return "terminal";
 }
 
@@ -234,7 +240,7 @@ export function SettingsWindow() {
     void import("@tauri-apps/api/event").then(async ({ emit, listen }) => {
       if (disposed) return;
       const stopNavigate = await listen<string>(SETTINGS_NAVIGATE_EVENT, (event) => {
-        if (event.payload === "tags" || event.payload === "terminal" || event.payload === "files") {
+        if (event.payload === "editor" || event.payload === "tags" || event.payload === "terminal" || event.payload === "files") {
           const paneId = event.payload;
           setActivePane(paneId);
           setOpenGroups((current) => ({ ...current, [paneGroupId(paneId)]: true }));
@@ -293,6 +299,13 @@ export function SettingsWindow() {
     void persist({
       ...settings,
       files: { ...DEFAULT_APP_SETTINGS.files, ...settings.files, ...patch },
+    });
+  };
+
+  const updateEditor = (patch: Partial<AppSettings["editor"]>) => {
+    void persist({
+      ...settings,
+      editor: { ...editorSettings, ...patch },
     });
   };
 
@@ -401,6 +414,7 @@ export function SettingsWindow() {
     excludeHidden: settings.files?.excludeHidden ?? true,
     visibleHiddenEntries: settings.files?.visibleHiddenEntries ?? [],
   };
+  const editorSettings = { ...DEFAULT_APP_SETTINGS.editor, ...settings.editor };
   const paneVisible = visiblePanes.some((pane) => pane.id === activePane);
   const footerError = activePane === "tags" ? tagError : error;
   const footerMessage = activePane === "tags"
@@ -544,6 +558,48 @@ export function SettingsWindow() {
 README.md    src    src-tauri
 ~/HyperSpace $ echo "AaBb 0123 终端字体"`}
               </pre>
+            </div>
+          </>
+        ) : activePane === "editor" && paneVisible ? (
+          <>
+            <header className="settings-pane-header">
+              <h2>编辑器</h2>
+              <p>设置 Markdown 内容的显示方式，修改后立即生效。</p>
+            </header>
+
+            <div className="settings-group">
+              <div className="settings-toggle-row">
+                <div>
+                  <strong>行内代码着色</strong>
+                  <p>开启后，行内代码显示底色；关闭后仅保留等宽字体。</p>
+                </div>
+                <button
+                  type="button"
+                  className={`settings-switch ${editorSettings.inlineCodeHighlight ? "on" : ""}`}
+                  role="switch"
+                  aria-checked={editorSettings.inlineCodeHighlight}
+                  aria-label="行内代码着色"
+                  onClick={() => updateEditor({ inlineCodeHighlight: !editorSettings.inlineCodeHighlight })}
+                >
+                  <span />
+                </button>
+              </div>
+              <div className="settings-toggle-row">
+                <div>
+                  <strong>显示代码块行号</strong>
+                  <p>开启后，在代码块左侧显示行号。</p>
+                </div>
+                <button
+                  type="button"
+                  className={`settings-switch ${editorSettings.codeBlockLineNumbers ? "on" : ""}`}
+                  role="switch"
+                  aria-checked={editorSettings.codeBlockLineNumbers}
+                  aria-label="显示代码块行号"
+                  onClick={() => updateEditor({ codeBlockLineNumbers: !editorSettings.codeBlockLineNumbers })}
+                >
+                  <span />
+                </button>
+              </div>
             </div>
           </>
         ) : activePane === "files" && paneVisible ? (

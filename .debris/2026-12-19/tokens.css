@@ -1,0 +1,147 @@
+/* Design tokens: the single source for colour, type, radius, spacing and shadow.
+   styles.css uses these names and holds no raw colours of its own. Pick a token
+   by role, not by how it looks; add one only when no existing role fits.
+   The xterm palette (TerminalPanel.tsx) and the file-tree marker colours
+   (FileTree.tsx) are data, so they stay in code. */
+:root {
+  /* Surfaces */
+  --color-bg-app: #f7f6f3;
+  --color-bg-panel: #f2f2f2;
+  --color-bg-canvas: #fdfcf9;
+  --color-bg-content: #ffffff;
+  --color-bg-subtle: #fbfbfb;
+  --color-bg-hover: #e9e6e0;
+  --color-bg-active: #e2dfd8;
+  --color-bg-selected: #d5d5d5;
+  --color-bg-float: #fffffff2;
+  --color-bg-backdrop: #29272347;
+
+  /* Text and icons, strongest to faintest */
+  --color-text: #292723;
+  --color-text-secondary: #5e5a54;
+  --color-text-muted: #837f78;
+  --color-text-faint: #9a958e;
+  --color-icon: #8e8981;
+  --color-icon-strong: #6e6e6e;
+
+  /* Lines */
+  --color-border: #dedad2;
+  --color-border-soft: #e9e6df;
+  --color-border-strong: #b8b3ab;
+
+  /* Neutral controls: switch track, idle send button */
+  --color-control: #c4c4c4;
+  --color-control-hover: #b0b0b0;
+
+  /* Accent */
+  --color-accent: #0071e3;
+  --color-accent-hover: #0062c4;
+  --color-accent-text: #005bb5;
+  --color-accent-soft: #eaf3ff;
+  --color-accent-border: #d1e5fa;
+  --color-accent-ring: #0071e366;
+  --color-on-accent: #ffffff;
+  --color-on-accent-border: #ffffff66;
+  --color-on-accent-soft: #ffffff25;
+
+  /* Status: text, soft fill, and the saturated fill used for dots */
+  --color-danger: #a14e48;
+  --color-danger-soft: #f8ecea;
+  --color-danger-hover: #f3dfdc;
+  --color-danger-border: #e3c4bd;
+  --color-danger-solid: #c45e58;
+  --color-warning: #946f29;
+  --color-warning-soft: #eee4cf;
+  --color-warning-solid: #d09a43;
+  --color-success: #39785b;
+  --color-success-soft: #e2eee6;
+  --color-success-solid: #56906e;
+
+  /* Terminal chrome */
+  --terminal-bg: #1f1f1f;
+  --terminal-bg-bar: #292929;
+  --terminal-bg-hover: #3a3a3a;
+  --terminal-border: #353535;
+  --terminal-text: #d8d8d8;
+  --terminal-text-muted: #aaaaaa;
+  --terminal-scrollbar: #555555;
+  --terminal-idle: #d19a66;
+  --terminal-running: #79b36a;
+  --terminal-error: #d46a6a;
+
+  /* Scrollbars */
+  --scrollbar-thumb: #c6c6c6;
+  --scrollbar-thumb-hover: #7f7f7f;
+  --scrollbar-thumb-active: #7f7f7f;
+
+  /* Type */
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-code: "JetBrains Mono", "Sarasa Gothic SC", "Sarasa Gothic", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --font-editor: "Editor CJK Punctuation", "Inter Variable", "Noto Sans SC Variable", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-editor-code: "JetBrains Mono Variable", "Noto Sans SC Variable", "PingFang SC", "Microsoft YaHei", monospace;
+  --text-2xs: 9px;
+  --text-xs: 10px;
+  --text-sm: 11px;
+  --text-md: 12px;
+  --text-lg: 13px;
+  --text-xl: 15px;
+  --text-title: 18px;
+  --text-display: 27px;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* Radius: marks and tags, controls, menus and inputs, cards, dialogs */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+  --radius-pill: 999px;
+
+  /* Space between items */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 12px;
+  --space-6: 16px;
+
+  /* Elevation */
+  --shadow-popover: 0 8px 24px #38332c24, 0 2px 6px #38332c12;
+  --shadow-float: 0 1px 3px #38332c2e, 0 0 0 1px #38332c14;
+  --shadow-knob: 0 1px 2px #00000029;
+  --shadow-drawer-left: 8px 0 24px #38332c1f;
+  --shadow-drawer-right: -8px 0 24px #38332c1f;
+  --shadow-dialog: 0 18px 48px #2927232e;
+  --shadow-focus: 0 0 0 2px #0071e31a;
+
+  /* Layout */
+  --menubar-height: 27px;
+  --titlebar-height: calc(var(--menubar-height) * 2);
+  --left-activity-rail-width: 25px;
+  --activity-rail-width: 25px;
+  --tabbar-height: var(--menubar-height);
+  --workspace-tabbar-height: var(--menubar-height);
+  --bottom-tabs-height: var(--menubar-height);
+  --statusbar-height: var(--menubar-height);
+  --sidebar-width: 316px;
+
+  /* Document: what the user writes, after the Sylvan theme (sylvan.css). Kept
+     apart from the app chrome above so either can change alone. */
+  --doc-text: #3a3a3d;
+  --doc-text-secondary: #6e6e73;
+  --doc-border: #e0e0e0;
+  --doc-accent: #0066cc;
+  --doc-surface: #f5f5f7;
+  --doc-selection: #c2dcf5;
+  --doc-mark: #e5f0fb;
+  --doc-marker: #b0a89c;
+  --doc-syntax-string: #7d6829;
+  --doc-syntax-function: #424245;
+  --doc-syntax-number: #8a5540;
+  --doc-radius-sm: 3px;
+  --doc-block-gap: 14px;
+  --doc-font-size: 15px;
+  --doc-line-height: 1.85;
+}

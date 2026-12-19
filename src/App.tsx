@@ -1,6 +1,5 @@
 import { Fragment, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import chatAiIcon from "./assets/icons/chat-ai-line.svg";
 import folderMenuIcon from "./assets/icons/folder-menu.svg";
 import projectIcon from "./assets/icons/project.svg";
 import structureOverviewIcon from "./assets/icons/structure-overview.svg";
@@ -47,7 +46,6 @@ import type { FileTreeHandle } from "./FileTree";
 import { headingPath, headingSiblings, parseMarkdownHeadings, type MarkdownHeading } from "./markdownNavigation";
 import { TerminalPanel } from "./TerminalPanel";
 import { HyperSpaceVditor } from "./VditorEditor";
-import { AiChatPanel, AiHistoryManager } from "./AiChatPanel";
 import { PROJECT_CREATED_EVENT, type ProjectCreatedPayload } from "./NewProjectDialog";
 import {
   commitAll,
@@ -68,6 +66,8 @@ import {
   type GitRepositoryInfo,
   type WorkspaceSearchResult,
 } from "./storage";
+import { commentsToEditor, commentsToStorage, findTodoRange, type NoteTodo } from "./noteComments";
+import { TodoPanel } from "./TodoPanel";
 import type { ContentNode, MarkdownBookmark, MarkerColor, TagDefinition, WorkspaceState } from "./types";
 import {
   dirtyMarkdownNodeIds,
@@ -95,7 +95,7 @@ type PrimaryLeftTool = "project" | "commit" | "pullRequests";
 type SecondaryLeftTool = "structure" | "bookmarks";
 type BottomTool = "search";
 type SecondaryBottomTool = "git" | "terminal" | "todo" | "services";
-type RightTool = "notifications" | "references" | "ai";
+type RightTool = "notifications" | "references";
 
 const cloneInitial = () => structuredClone(initialWorkspace);
 
@@ -476,11 +476,8 @@ function RightActivityRail({
       <button className={active === "notifications" ? "active" : ""} onClick={() => onSelect("notifications")} aria-label="Notification" aria-pressed={active === "notifications"}>
         <Bell size={18} strokeWidth={1.5} /><span>Notification</span>
       </button>
-      <button className={`referenced-files-button ${active === "references" ? "active" : ""}`} onClick={() => onSelect("references")} aria-label="Referenced Files" aria-pressed={active === "references"}>
+      <button className={active === "references" ? "active" : ""} onClick={() => onSelect("references")} aria-label="Referenced Files" aria-pressed={active === "references"}>
         <Files size={18} strokeWidth={1.5} /><span>Referenced Files</span>
-      </button>
-      <button className={active === "ai" ? "active" : ""} onClick={() => onSelect("ai")} aria-label="AI Chat" aria-pressed={active === "ai"}>
-        <img className="activity-menu-icon" src={chatAiIcon} alt="" aria-hidden="true" /><span>AI Chat</span>
       </button>
     </nav>
   );
@@ -509,6 +506,23 @@ function NoteView({
   onActiveHeadingChange?: (headingId: string | null) => void;
   onCursorChange?: (position: { line: number; column: number }) => void;
 }) {
+  // What the editor showed for each stored text. Converting back would drop a
+  // space just typed, and the editor would reload and lose the caret.
+  const shownRef = useRef({ pageId: node.id, byStored: new Map<string, string>() });
+  if (shownRef.current.pageId !== node.id) shownRef.current = { pageId: node.id, byStored: new Map() };
+  const { byStored } = shownRef.current;
+  const remember = (stored: string, shown: string) => {
+    const key = stored.replace(/\n+$/, "");
+    byStored.delete(key);
+    byStored.set(key, shown);
+    if (byStored.size > 30) byStored.delete(byStored.keys().next().value!);
+  };
+  const stored = workspace.noteMarkdown[node.id] ?? "";
+  let shown = byStored.get(stored.replace(/\n+$/, ""));
+  if (shown === undefined) {
+    shown = commentsToEditor(stored);
+    remember(stored, shown);
+  }
   return (
     <article className={`note-page ${readOnly ? "read-only" : ""}`}>
       <div className="editor">
@@ -519,9 +533,13 @@ function NoteView({
           notePath={node.localPath ?? ""}
           nodes={workspace.nodes}
           bookmarks={bookmarks}
-          value={workspace.noteMarkdown[node.id] ?? ""}
+          value={shown}
           readOnly={readOnly}
-          onChange={onMarkdownChange}
+          onChange={(markdown) => {
+            const next = commentsToStorage(markdown);
+            remember(next, markdown);
+            onMarkdownChange(next);
+          }}
           onNavigateNode={onNavigateNode}
           onToggleBookmark={onToggleBookmark}
           onActiveHeadingChange={onActiveHeadingChange}
@@ -705,8 +723,37 @@ function focusCanvasBlock(headingId: string) {
   element?.scrollIntoView({ block: "center", behavior: "smooth" });
 }
 
+/** Scrolls to a todo once its note's editor is up. Reading mode hides the
+    comment itself, so there the heading above it is shown instead. */
+function focusTodo(todo: NoteTodo, headingId: string | null) {
+  const deadline = Date.now() + 6000;
+  let timer = 0;
+  const attempt = () => {
+    const editor = document.querySelector<HTMLElement>(".hyperspace-vditor");
+    const reader = editor?.querySelector<HTMLElement>(".hyperspace-vditor__reader");
+    if (editor?.classList.contains("is-reading") && reader?.childElementCount) {
+      if (headingId) focusCanvasBlock(headingId);
+      return;
+    }
+    const surface = editor?.querySelector(".hyperspace-vditor__host.is-ready")
+      ? [...editor.querySelectorAll<HTMLElement>(".vditor-ir > .vditor-reset, .vditor-wysiwyg > .vditor-reset, .vditor-sv")]
+        .find((element) => element.offsetParent !== null)
+      : undefined;
+    const range = surface && !editor?.classList.contains("is-reading") ? findTodoRange(surface, todo.index) : null;
+    if (!surface || !range) {
+      if (Date.now() < deadline) timer = window.setTimeout(attempt, 60);
+      return;
+    }
+    surface.focus({ preventScroll: true });
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    range.startContainer.parentElement?.scrollIntoView({ block: "center", behavior: "smooth" });
+  };
+  timer = window.setTimeout(attempt, 0);
+  return () => window.clearTimeout(timer);
+}
 
-const AI_CHAT_TAB_ID = "ai-chat";
 const TAB_MIN_WIDTH = 96;
 const TAB_OVERFLOW_BTN_WIDTH = 22;
 const TAB_ACTION_WIDTH = 24;
@@ -767,16 +814,18 @@ function WorkspaceTabBar({
   onSelect,
   onClose,
   onCloseAround,
-  onOpenInfo,
-  aiTab,
+  onCloseAll,
+  onReopenClosed,
+  canReopenClosed,
 }: {
   tabs: ContentNode[];
   activeId: string;
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
   onCloseAround: (id: string, side: TabCloseSide) => void;
-  onOpenInfo: () => void;
-  aiTab?: { active: boolean; onSelect: () => void; onClose: () => void };
+  onCloseAll: () => void;
+  onReopenClosed: () => void;
+  canReopenClosed: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const measureRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -785,7 +834,8 @@ function WorkspaceTabBar({
   const [menuOpen, setMenuOpen] = useState(false);
   const [tabMenu, setTabMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const tabMenuRef = useRef<HTMLDivElement>(null);
-  const hasAiTab = Boolean(aiTab);
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const overflowing = hiddenIds.length > 0;
 
   useLayoutEffect(() => {
@@ -793,15 +843,8 @@ function WorkspaceTabBar({
     if (!container) return;
 
     const measure = () => {
-      const ids = [
-        ...tabs.map((tab) => tab.id),
-        ...(hasAiTab ? [AI_CHAT_TAB_ID] : []),
-      ];
-      const widths = ids.map((id) => (
-        id === AI_CHAT_TAB_ID
-          ? measuredTabWidth(measureRefs.current.get(id), 120)
-          : measuredTabWidth(measureRefs.current.get(id))
-      ));
+      const ids = tabs.map((tab) => tab.id);
+      const widths = ids.map((id) => measuredTabWidth(measureRefs.current.get(id)));
       const total = widths.reduce((sum, width) => sum + width, 0);
       const fullWidth = Math.max(0, container.clientWidth - TAB_ACTION_WIDTH - TAB_TRAILING_PAD);
       const needsOverflow = total > fullWidth + 0.5;
@@ -819,15 +862,19 @@ function WorkspaceTabBar({
     const observer = new ResizeObserver(measure);
     observer.observe(container);
     return () => observer.disconnect();
-  }, [tabs, activeId, hasAiTab]);
+  }, [tabs, activeId]);
 
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen && !actionsOpen) return;
     const handlePointerDown = (event: MouseEvent) => {
-      if (!overflowRef.current?.contains(event.target as Node)) setMenuOpen(false);
+      const target = event.target as Node;
+      if (!overflowRef.current?.contains(target)) setMenuOpen(false);
+      if (!actionsRef.current?.contains(target)) setActionsOpen(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenuOpen(false);
+      if (event.key !== "Escape") return;
+      setMenuOpen(false);
+      setActionsOpen(false);
     };
     document.addEventListener("mousedown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);
@@ -835,12 +882,13 @@ function WorkspaceTabBar({
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [menuOpen]);
+  }, [menuOpen, actionsOpen]);
 
   useEffect(() => {
     setMenuOpen(false);
+    setActionsOpen(false);
     setTabMenu(null);
-  }, [activeId, tabs.length, hasAiTab]);
+  }, [activeId, tabs.length]);
 
   useEffect(() => {
     if (!tabMenu) return;
@@ -869,20 +917,12 @@ function WorkspaceTabBar({
     () => tabs.filter((tab) => hiddenSet.has(tab.id)),
     [tabs, hiddenSet],
   );
-  const hiddenAiTab = Boolean(aiTab) && hiddenSet.has(AI_CHAT_TAB_ID);
   const tabById = useMemo(() => new Map(tabs.map((tab) => [tab.id, tab])), [tabs]);
-  const visibleIds = useMemo(() => {
-    const ids = [
-      ...tabs.map((tab) => tab.id),
-      ...(hasAiTab ? [AI_CHAT_TAB_ID] : []),
-    ];
-    return ids.filter((id) => !hiddenSet.has(id));
-  }, [tabs, hasAiTab, hiddenSet]);
-
-  const orderedTabIds = useMemo(() => [
-    ...tabs.map((tab) => tab.id),
-    ...(hasAiTab ? [AI_CHAT_TAB_ID] : []),
-  ], [tabs, hasAiTab]);
+  const orderedTabIds = useMemo(() => tabs.map((tab) => tab.id), [tabs]);
+  const visibleIds = useMemo(
+    () => orderedTabIds.filter((id) => !hiddenSet.has(id)),
+    [orderedTabIds, hiddenSet],
+  );
   const tabMenuIndex = tabMenu ? orderedTabIds.indexOf(tabMenu.id) : -1;
   const canCloseLeft = tabMenuIndex > 0;
   const canCloseRight = tabMenuIndex >= 0 && tabMenuIndex < orderedTabIds.length - 1;
@@ -893,6 +933,7 @@ function WorkspaceTabBar({
     event.stopPropagation();
     const next = clampTabMenuPosition(event.clientX, event.clientY);
     setMenuOpen(false);
+    setActionsOpen(false);
     setTabMenu({ id, x: next.x, y: next.y });
   }
 
@@ -901,37 +942,6 @@ function WorkspaceTabBar({
     const id = tabMenu.id;
     setTabMenu(null);
     onCloseAround(id, side);
-  }
-
-  function renderAiTab(key?: string) {
-    if (!aiTab) return null;
-    return (
-      <button
-        key={key}
-        role="tab"
-        type="button"
-        aria-selected={aiTab.active}
-        className={`document-tab ai-workspace-tab ${aiTab.active ? "active" : ""}`}
-        onClick={aiTab.onSelect}
-        onContextMenu={(event) => openTabMenu(event, AI_CHAT_TAB_ID)}
-      >
-        <img src={chatAiIcon} alt="" aria-hidden="true" />
-        <span>AI Chat</span>
-        <i
-          role="button"
-          aria-label="关闭 AI Chat"
-          tabIndex={0}
-          onClick={(event) => { event.stopPropagation(); aiTab.onClose(); }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              event.stopPropagation();
-              aiTab.onClose();
-            }
-          }}
-        ><X size={11} /></i>
-      </button>
-    );
   }
 
   return (
@@ -953,26 +963,10 @@ function WorkspaceTabBar({
             <i><X size={11} /></i>
           </button>
         ))}
-        {aiTab && (
-          <button
-            ref={(element) => {
-              if (element) measureRefs.current.set(AI_CHAT_TAB_ID, element);
-              else measureRefs.current.delete(AI_CHAT_TAB_ID);
-            }}
-            className="document-tab ai-workspace-tab"
-            tabIndex={-1}
-            type="button"
-          >
-            <img src={chatAiIcon} alt="" aria-hidden="true" />
-            <span>AI Chat</span>
-            <i><X size={11} /></i>
-          </button>
-        )}
       </div>
 
       <div className="workspace-tabs-list">
         {visibleIds.map((id) => {
-          if (id === AI_CHAT_TAB_ID) return renderAiTab(id);
           const tab = tabById.get(id);
           if (!tab) return null;
           return (
@@ -980,8 +974,8 @@ function WorkspaceTabBar({
               key={tab.id}
               role="tab"
               type="button"
-              aria-selected={!aiTab?.active && tab.id === activeId}
-              className={`document-tab ${!aiTab?.active && tab.id === activeId ? "active" : ""}`}
+              aria-selected={tab.id === activeId}
+              className={`document-tab ${tab.id === activeId ? "active" : ""}`}
               onClick={() => onSelect(tab.id)}
               onContextMenu={(event) => openTabMenu(event, tab.id)}
             >
@@ -1027,7 +1021,7 @@ function WorkspaceTabBar({
                     key={tab.id}
                     type="button"
                     role="menuitem"
-                    className={!aiTab?.active && tab.id === activeId ? "active" : ""}
+                    className={tab.id === activeId ? "active" : ""}
                     onClick={() => {
                       onSelect(tab.id);
                       setMenuOpen(false);
@@ -1046,29 +1040,43 @@ function WorkspaceTabBar({
                     ><X size={12} /></i>
                   </button>
                 ))}
-                {hiddenAiTab && aiTab && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className={aiTab.active ? "active" : ""}
-                    onClick={() => {
-                      aiTab.onSelect();
-                      setMenuOpen(false);
-                    }}
-                    onContextMenu={(event) => openTabMenu(event, AI_CHAT_TAB_ID)}
-                  >
-                    <img src={chatAiIcon} alt="" aria-hidden="true" />
-                    <span>AI Chat</span>
-                  </button>
-                )}
               </div>
             )}
           </div>
         )}
 
-        <button type="button" className="tabbar-action" aria-label="更多操作" onClick={onOpenInfo}>
-          <MoreVertical size={14} />
-        </button>
+        <div className="tab-overflow" ref={actionsRef}>
+          <button
+            type="button"
+            className={`tabbar-action ${actionsOpen ? "open" : ""}`}
+            aria-label="更多操作"
+            aria-haspopup="menu"
+            aria-expanded={actionsOpen}
+            onClick={() => setActionsOpen((current) => !current)}
+          >
+            <MoreVertical size={14} />
+          </button>
+          {actionsOpen && (
+            <div className="tab-overflow-menu" role="menu" aria-label="页签栏操作">
+              <button
+                type="button"
+                role="menuitem"
+                disabled={tabs.length === 0}
+                onClick={() => { setActionsOpen(false); onCloseAll(); }}
+              >
+                <span>Close All Tabs</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!canReopenClosed}
+                onClick={() => { setActionsOpen(false); onReopenClosed(); }}
+              >
+                <span>Reopen Closed Tab</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
       {tabMenu && createPortal(
         <div
@@ -1258,8 +1266,6 @@ function App() {
   const [workspace, setWorkspace] = useState<WorkspaceState>(cloneInitial);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("loading");
   const [rightTool, setRightTool] = useState<RightTool | null>(null);
-  const [aiWorkspaceMode, setAiWorkspaceMode] = useState(false);
-  const [aiTabActive, setAiTabActive] = useState(false);
   const [bottomTool, setBottomTool] = useState<BottomTool | null>(null);
   const [secondaryBottomTool, setSecondaryBottomTool] = useState<SecondaryBottomTool | null>(null);
   const [query, setQuery] = useState("");
@@ -1271,6 +1277,8 @@ function App() {
   const [sidebarWidth, setSidebarWidth] = useState(316);
   const [rightPanelWidth, setRightPanelWidth] = useState(360);
   const [openTabIds, setOpenTabIds] = useState<string[]>([initialWorkspace.selectedNodeId]);
+  // Most recently closed last; entries may since have been reopened or deleted.
+  const [closedTabIds, setClosedTabIds] = useState<string[]>([]);
   const [treeSelectedId, setTreeSelectedId] = useState(initialWorkspace.selectedNodeId);
   const [pendingRenameId, setPendingRenameId] = useState<string | null>(null);
   const [projectPath, setProjectPath] = useState<string | null>(null);
@@ -1711,6 +1719,8 @@ function App() {
     };
   }, [projectPath, query, workspace.lastSavedAt]);
 
+  const cancelTodoFocusRef = useRef<(() => void) | null>(null);
+  const markdownPages = useMemo(() => workspace.nodes.filter(isMarkdownDocument), [workspace.nodes]);
   const selected = workspace.nodes.find((node) => node.id === workspace.selectedNodeId)
     ?? { id: "", parentId: null, kind: "folder" as const, title: projectNameFromPath(projectPath), updatedAt: "" };
   const selectedReadOnly = lockedNodeIds.includes(selected.id);
@@ -1718,6 +1728,9 @@ function App() {
   const openTabs = openTabIds
     .map((id) => workspace.nodes.find((node) => node.id === id))
     .filter(opensInWorkspace);
+  const reopenableTabId = [...closedTabIds].reverse().find((id) => (
+    !openTabIds.includes(id) && opensInWorkspace(workspace.nodes.find((node) => node.id === id))
+  ));
   const hasSelectedContent = opensInWorkspace(selected) && openTabs.some((tab) => tab.id === selected.id);
   const fallbackSearchResults = useMemo<WorkspaceSearchResult[]>(() => {
     const normalized = query.trim().toLowerCase();
@@ -1804,21 +1817,6 @@ function App() {
     setRightTool((current) => current === tool ? null : tool);
   }
 
-  function openAiWorkspaceTab() {
-    setAiWorkspaceMode(true);
-    setAiTabActive(true);
-  }
-
-  function closeAiWorkspaceTab() {
-    setAiWorkspaceMode(false);
-    setAiTabActive(false);
-  }
-
-  function restoreAiToSidebar() {
-    closeAiWorkspaceTab();
-    setRightTool("ai");
-  }
-
   function selectNode(id: string) {
     const node = workspace.nodes.find((item) => item.id === id);
     if (!node || node.kind === "folder") {
@@ -1829,9 +1827,16 @@ function App() {
       }
       return;
     }
-    setAiTabActive(false);
     setWorkspace((current) => ({ ...current, selectedNodeId: id }));
     setOpenTabIds((current) => current.includes(id) ? current : [...current, id]);
+  }
+
+  function selectTodo(pageId: string, todo: NoteTodo) {
+    selectNode(pageId);
+    const headings = parseMarkdownHeadings(workspace.noteMarkdown[pageId] ?? "");
+    const heading = [...headings].reverse().find((item) => item.line <= todo.line);
+    cancelTodoFocusRef.current?.();
+    cancelTodoFocusRef.current = focusTodo(todo, heading?.id ?? null);
   }
 
   function selectFromTree(id: string) {
@@ -1839,7 +1844,6 @@ function App() {
     const node = workspace.nodes.find((item) => item.id === id);
     setWorkspace((current) => ({ ...current, selectedNodeId: id }));
     if (opensInWorkspace(node)) {
-      setAiTabActive(false);
       setOpenTabIds((current) => current.includes(id) ? current : [...current, id]);
     }
   }
@@ -1851,8 +1855,8 @@ function App() {
     setWorkspace(nextWorkspace);
     setTreeSelectedId(nextWorkspace.selectedNodeId);
     setOpenTabIds(pruneOpenTabs([nextWorkspace.selectedNodeId], nextWorkspace.nodes));
+    setClosedTabIds([]);
     setLockedNodeIds([]);
-    closeAiWorkspaceTab();
     setQuery("");
     setSyncStatus(navigator.onLine ? "saved" : "offline");
   }
@@ -1946,7 +1950,28 @@ function App() {
     if (opening === "history") void refreshGitStatus();
   }
 
+  function rememberClosedTabs(ids: string[]) {
+    setClosedTabIds((current) => [...current.filter((id) => !ids.includes(id)), ...ids]);
+  }
+
+  function closeAllTabs() {
+    const ids = openTabs.map((tab) => tab.id);
+    if (ids.length === 0) return;
+    rememberClosedTabs(ids);
+    setOpenTabIds([]);
+    if (ids.includes(workspace.selectedNodeId)) {
+      setWorkspace((value) => ({ ...value, selectedNodeId: treeSelectedId }));
+    }
+  }
+
+  function reopenClosedTab() {
+    if (!reopenableTabId) return;
+    setClosedTabIds((current) => current.filter((id) => id !== reopenableTabId));
+    selectNode(reopenableTabId);
+  }
+
   function closeTab(id: string) {
+    rememberClosedTabs([id]);
     setOpenTabIds((current) => {
       const next = current.filter((tabId) => tabId !== id);
       if (workspace.selectedNodeId === id) {
@@ -1957,10 +1982,7 @@ function App() {
   }
 
   function closeTabsAround(targetId: string, side: TabCloseSide) {
-    const ordered = [
-      ...openTabs.map((tab) => tab.id),
-      ...(aiWorkspaceMode ? [AI_CHAT_TAB_ID] : []),
-    ];
+    const ordered = openTabs.map((tab) => tab.id);
     const index = ordered.indexOf(targetId);
     if (index < 0) return;
     const closing = side === "left"
@@ -1971,21 +1993,10 @@ function App() {
     if (closing.length === 0) return;
 
     const closingSet = new Set(closing);
-    const viewingId = aiWorkspaceMode && aiTabActive ? AI_CHAT_TAB_ID : workspace.selectedNodeId;
-    const activeClosed = closingSet.has(viewingId);
-    if (closingSet.has(AI_CHAT_TAB_ID)) closeAiWorkspaceTab();
+    rememberClosedTabs(closing);
     setOpenTabIds((current) => current.filter((id) => !closingSet.has(id)));
-
-    if (activeClosed && targetId === AI_CHAT_TAB_ID) {
-      setAiTabActive(true);
-    } else if (activeClosed) {
-      setAiTabActive(false);
+    if (closingSet.has(workspace.selectedNodeId)) {
       setWorkspace((value) => ({ ...value, selectedNodeId: targetId }));
-    }
-
-    if (closingSet.has(workspace.selectedNodeId) && !(activeClosed && targetId !== AI_CHAT_TAB_ID)) {
-      const remaining = openTabs.map((tab) => tab.id).filter((id) => !closingSet.has(id));
-      setWorkspace((value) => ({ ...value, selectedNodeId: remaining.at(-1) ?? treeSelectedId }));
     }
   }
 
@@ -2094,7 +2105,6 @@ function App() {
           };
         });
         if (opensInWorkspace(node)) {
-          setAiTabActive(false);
           setOpenTabIds((current) => [...current, createdId]);
         }
         setTreeSelectedId(createdId);
@@ -2129,7 +2139,6 @@ function App() {
       noteMarkdown: kind === "page" ? { ...current.noteMarkdown, [id]: "" } : current.noteMarkdown,
     }));
     if (opensInWorkspace(node)) {
-      setAiTabActive(false);
       setOpenTabIds((current) => [...current, id]);
     }
     setTreeSelectedId(id);
@@ -2494,29 +2503,18 @@ function App() {
       <main className="workspace">
         <WorkspaceTabBar
           tabs={openTabs}
-          activeId={aiWorkspaceMode && aiTabActive ? AI_CHAT_TAB_ID : hasSelectedContent ? selected.id : ""}
+          activeId={hasSelectedContent ? selected.id : ""}
           onSelect={selectNode}
           onClose={closeTab}
           onCloseAround={closeTabsAround}
-          onOpenInfo={() => toggleRightTool("notifications")}
-          aiTab={aiWorkspaceMode ? { active: aiTabActive, onSelect: () => setAiTabActive(true), onClose: closeAiWorkspaceTab } : undefined}
+          onCloseAll={closeAllTabs}
+          onReopenClosed={reopenClosedTab}
+          canReopenClosed={Boolean(reopenableTabId)}
         />
 
         <div className="workspace-content">
           <section className="workspace-canvas" role="tabpanel" onContextMenu={(event) => event.preventDefault()}>
-            {aiWorkspaceMode && (
-              <div className="ai-workspace-pane" hidden={!aiTabActive}>
-                <AiChatPanel
-                  projectPath={projectPath}
-                  pageTitle={selected.title}
-                  pageMarkdown={workspace.noteMarkdown[selected.id] ?? ""}
-                  onMinimize={() => { closeAiWorkspaceTab(); setRightTool(null); }}
-                  onToggleWorkspace={restoreAiToSidebar}
-                  workspaceMode
-                />
-              </div>
-            )}
-            {!(aiWorkspaceMode && aiTabActive) && (hasSelectedContent ? (
+            {hasSelectedContent ? (
               isMarkdownDocument(selected) ? (
               <NoteView
                 node={selected}
@@ -2538,15 +2536,15 @@ function App() {
                 onOpenFolder={() => { void openFolderDialog(); }}
                 onOpenSearch={() => setBottomTool("search")}
               />
-            ))}
+            )}
           </section>
 
         </div>
 
           {rightTool && (
-            <aside className={`details-panel ${rightTool === "ai" ? "ai-details-panel" : ""}`}>
+            <aside className="details-panel">
               <div className="details-panel-resizer" onPointerDown={beginRightPanelResize} title="拖拽调整宽度" />
-              {rightTool !== "ai" && <div className="details-header"><strong>{rightTool === "notifications" ? "Notification" : "Referenced Files"}</strong><button onClick={() => setRightTool(null)} aria-label="关闭辅助面板"><X size={16} /></button></div>}
+              <div className="details-header"><strong>{rightTool === "notifications" ? "Notification" : "Referenced Files"}</strong><button onClick={() => setRightTool(null)} aria-label="关闭辅助面板"><X size={16} /></button></div>
               {rightTool === "notifications" && (
                 <div className="notification-list">
                   <div className="notification-item">
@@ -2583,15 +2581,6 @@ function App() {
                     <p className="panel-empty-hint">当前工作空间还没有可引用的文件</p>
                   )}
                 </div>
-              )}
-              {rightTool === "ai" && (
-                aiWorkspaceMode ? <AiHistoryManager projectPath={projectPath} onOpenChat={openAiWorkspaceTab} /> : <AiChatPanel
-                  projectPath={projectPath}
-                  pageTitle={selected.title}
-                  pageMarkdown={workspace.noteMarkdown[selected.id] ?? ""}
-                  onMinimize={() => setRightTool(null)}
-                  onToggleWorkspace={openAiWorkspaceTab}
-                />
               )}
             </aside>
           )}
@@ -2666,8 +2655,10 @@ function App() {
               </div>
             ) : secondaryBottomTool === "terminal" ? (
               <TerminalPanel projectPath={projectPath} />
+            ) : secondaryBottomTool === "todo" ? (
+              <TodoPanel pages={markdownPages} noteMarkdown={workspace.noteMarkdown} onSelectTodo={selectTodo} />
             ) : (
-              <><span>{secondaryBottomTool === "todo" ? <ListTodo size={26} /> : <Server size={26} />}</span><span>{secondaryBottomTool === "todo" ? "暂无待办事项" : "暂无运行中的服务"}</span></>
+              <><span><Server size={26} /></span><span>暂无运行中的服务</span></>
             )}
           </div>
         </section>

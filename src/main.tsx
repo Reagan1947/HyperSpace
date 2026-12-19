@@ -3,6 +3,11 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import { NewProjectWindow } from "./NewProjectDialog";
 import { SettingsWindow } from "./SettingsWindow";
+import "@fontsource-variable/inter/wght.css";
+import "@fontsource-variable/inter/wght-italic.css";
+import "@fontsource-variable/noto-sans-sc/wght.css";
+import "@fontsource-variable/jetbrains-mono/wght.css";
+import "./tokens.css";
 import "./styles.css";
 
 const params = new URLSearchParams(window.location.search);

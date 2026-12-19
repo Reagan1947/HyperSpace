@@ -1,0 +1,804 @@
+/*
+ * Sylvan — Typora Theme
+ *
+ * Author:      oddyti
+ * Theme Name:  Sylvan
+ * Description: Modern technical-publication style. Light/dark modes,
+ *              verified contrast, height-limited code blocks with a
+ *              pinned language label. Single CSS file, zero assets.
+ * Link:        https://github.com/oddyti/sylvan
+ *
+ * 风格：现代技术出版物。Action Blue 强调、中性表面、纯排版式标题。
+ * 约束：不打包字体、集中变量管理、明暗语义映射、对比度经验证、打印样式独立。
+ */
+
+/* ==========================================================================
+   1. 设计变量 —— 浅色模式（默认）
+   ========================================================================== */
+
+:root {
+  /* 表面与文字（Apple：canvas / ink / parchment / hairline） */
+  --bg-color: #ffffff;              /* canvas：纯白 */
+  --text-color: #1d1d1f;            /* ink：近黑，不用纯黑 */
+  --text-secondary: #6e6e73;        /* 次级灰。文档 #7a7a7a 在羊皮纸上不足 4.5:1，取略深一档 */
+  --border-color: #e0e0e0;          /* hairline：1px 细线 */
+
+  /* 强调与链接：唯一交互色 Action Blue。按下不换色，只靠下划线加重 */
+  --accent-color: #0066cc;          /* primary：引用边、复选框、焦点以外的交互 */
+  --link-color: #0066cc;            /* text-link，对白底 5.57:1 */
+  --link-color-hover: #0066cc;
+
+  /* 代码表面 */
+  --code-bg: #f5f5f7;               /* canvas-parchment */
+  --code-border: #e0e0e0;           /* hairline */
+  --inline-code-bg: #f5f5f7;        /* 行内代码：羊皮纸，无第二强调色 */
+
+  /* 引用与表格 */
+  --blockquote-bg: var(--code-bg);
+  --blockquote-border: var(--accent-color);
+  --table-header-bg: #f5f5f7;
+
+  /* 局部滚动条 */
+  --scrollbar-thumb: #d2d2d7;       /* surface-chip-translucent 的底色 */
+  --scrollbar-thumb-hover: #bdbdc2;
+
+  /* 代码块语言标签（对羊皮纸底 ≥4.5:1） */
+  --code-lang-color: #6e6e73;
+
+  /* 选区与焦点 */
+  --selection-bg: #c2dcf5;          /* Action Blue 的浅选区 */
+  --focus-color: #0071e3;           /* primary-focus：2px 焦点环 */
+
+  /* 高亮标记 ==text==：同色相更淡的蓝，和选区区分 */
+  --mark-bg: #e5f0fb;
+
+  /* 语法高亮：关键字用 Action Blue；其余类别保持可区分，不另立品牌色 */
+  --syntax-keyword: #0066cc;
+  --syntax-string: #7d6829;
+  --syntax-function: #424245;       /* 中性灰，避免第二支蓝 */
+  --syntax-comment: #6e6e73;
+  --syntax-number: #8a5540;
+
+  /* 字体 */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas,
+    "Liberation Mono", "Noto Sans Mono CJK SC", monospace;
+
+  /* 排版 */
+  --font-size-base: 16px;
+  --line-height-base: 1.75;
+  --content-width: 960px;           /* 设计目标行宽 760–820px */
+  --table-max-width: 1600px;        /* 表格外框上限；更宽的列在框内横向滚动 */
+  --p-spacing: 14px;                /* 段落间距 12–16px */
+  --radius-sm: 3px;
+  --radius-md: 5px;
+  --spacing-unit: 4px;
+}
+
+/* ==========================================================================
+   2. 设计变量 —— 深色模式（语义映射，非反转）
+      两条路径：预览工作台的 html[data-color-scheme] 手动切换；
+      Typora 中跟随系统的 prefers-color-scheme。手动属性优先。
+   ========================================================================== */
+
+html[data-color-scheme='dark'] {
+  --bg-color: #272729;              /* surface-tile-1。纯黑只留给真正的空隙，不铺页面 */
+  --text-color: #ffffff;            /* body-on-dark */
+  --text-secondary: #cccccc;        /* body-muted */
+  --border-color: #424245;          /* 深色 hairline：白约 12% 叠在 tile 上 */
+
+  /* 深色表面上 Action Blue 对比不足，链接与强调改用 Sky Link Blue */
+  --accent-color: #2997ff;
+  --link-color: #2997ff;            /* primary-on-dark，对 tile 4.94:1 */
+  --link-color-hover: #2997ff;
+
+  --code-bg: #2a2a2c;               /* surface-tile-2：比页面浅一档 */
+  --code-border: #424245;
+  --inline-code-bg: #424245;        /* 行内代码需要可见底，tile-2 与页面几乎同色 */
+
+  --blockquote-bg: var(--code-bg);
+  --blockquote-border: #2997ff;
+  --table-header-bg: #2a2a2c;
+
+  --scrollbar-thumb: #4a4a4e;
+  --scrollbar-thumb-hover: #5c5c61;
+
+  --code-lang-color: #cccccc;
+
+  --selection-bg: #28547d;
+  --focus-color: #2997ff;
+
+  --mark-bg: #284664;
+
+  --syntax-keyword: #2997ff;
+  --syntax-string: #c0b078;
+  --syntax-function: #f5f5f7;
+  --syntax-comment: #a1a1a6;
+  --syntax-number: #d09a85;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-color-scheme='light']) {
+    --bg-color: #272729;
+    --text-color: #ffffff;
+    --text-secondary: #cccccc;
+    --border-color: #424245;
+
+    --accent-color: #2997ff;
+    --link-color: #2997ff;
+    --link-color-hover: #2997ff;
+
+    --code-bg: #2a2a2c;
+    --code-border: #424245;
+    --inline-code-bg: #424245;
+
+    --blockquote-bg: var(--code-bg);
+    --blockquote-border: #2997ff;
+    --table-header-bg: #2a2a2c;
+
+    --scrollbar-thumb: #4a4a4e;
+    --scrollbar-thumb-hover: #5c5c61;
+
+    --code-lang-color: #cccccc;
+
+    --selection-bg: #28547d;
+    --focus-color: #2997ff;
+
+    --mark-bg: #284664;
+
+    --syntax-keyword: #2997ff;
+    --syntax-string: #c0b078;
+    --syntax-function: #f5f5f7;
+    --syntax-comment: #a1a1a6;
+    --syntax-number: #d09a85;
+  }
+}
+
+/* ==========================================================================
+   3. 基础排版
+   ========================================================================== */
+
+html {
+  font-size: var(--font-size-base);
+}
+
+body {
+  font-family: var(--font-sans);
+  color: var(--text-color);
+  background: var(--bg-color);
+  -webkit-font-smoothing: antialiased;
+}
+
+#write {
+  max-width: var(--content-width);
+  margin: 0 auto;
+  padding: 40px 24px 96px;
+  font-size: 1rem;
+  line-height: var(--line-height-base);
+  color: var(--text-color);
+  background: var(--bg-color);
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+}
+
+p {
+  margin: var(--p-spacing) 0;
+  line-height: var(--line-height-base);
+}
+
+/* 长内容安全换行，不撑破布局 */
+p, li {
+  overflow-wrap: break-word;
+}
+
+::selection {
+  background: var(--selection-bg);
+  color: var(--text-color);
+}
+
+/* 高亮标记 ==text==：克制的高亮，不使用默认亮黄 */
+mark {
+  background: var(--mark-bg);
+  color: var(--text-color);
+  padding: 0 2px;
+  border-radius: var(--radius-sm);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-color);
+  outline-offset: 2px;
+}
+
+/* ==========================================================================
+   4. 标题 —— H1 短强调线 / H2 细分隔线 / H3–H6 纯排版
+   ========================================================================== */
+
+#write h1, #write h2, #write h3,
+#write h4, #write h5, #write h6 {
+  color: var(--text-color);
+  font-weight: 600;
+  line-height: 1.4;
+  margin: 24px 0 10px;
+}
+
+#write h1 {
+  font-size: 1.875rem;      /* 30px */
+  font-weight: 700;
+  margin: 32px 0 16px;
+}
+
+/* H1 下方：短强调线，约 40–56px 宽、3px 厚、圆角端点 */
+#write h1::after {
+  content: '';
+  display: block;
+  width: 48px;
+  height: 3px;
+  margin-top: 10px;
+  background: var(--accent-color);
+  border-radius: 999px;
+}
+
+#write h2 {
+  font-size: 1.5rem;        /* 24px */
+  margin-top: 32px;         /* 主要章节分界留白 */
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-color); /* 浅灰细分隔线 */
+}
+
+#write h3 { font-size: 1.25rem; }   /* 20px */
+#write h4 { font-size: 1.125rem; }  /* 18px */
+#write h5 { font-size: 1rem; }      /* 16px */
+#write h6 {
+  font-size: 0.9375rem;     /* 15px */
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+/* ==========================================================================
+   5. 链接与交互状态
+   ========================================================================== */
+
+a,
+.md-link a {
+  color: var(--link-color);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+a:hover {
+  color: var(--link-color-hover);
+  text-decoration-thickness: 1.5px;
+}
+
+/* ==========================================================================
+   6. 列表与任务列表
+   ========================================================================== */
+
+#write ul, #write ol {
+  margin: var(--p-spacing) 0;
+  padding-left: 1.6em;
+}
+
+#write li {
+  margin: 4px 0;
+}
+
+#write li > p {
+  margin: 4px 0;
+}
+
+/* 任务列表：复选框用强调色；已完成项中性灰 + 轻删除线 */
+#write .task-list-item {
+  list-style-type: none;
+}
+
+#write .task-list-item input[type='checkbox'] {
+  accent-color: var(--accent-color);
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+#write li.task-list-item > input:checked ~ *,
+#write li.task-list-item > input:checked + label {
+  color: var(--text-secondary);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+/* ==========================================================================
+   7. 引用块 —— 极浅灰背景 + 左侧细线，不做提示卡推断
+   ========================================================================== */
+
+#write blockquote {
+  margin: var(--p-spacing) 0;
+  padding: 8px 16px;
+  background: var(--blockquote-bg);
+  border-left: 3px solid var(--blockquote-border);
+  border-radius: var(--radius-sm);
+  color: var(--text-color);
+}
+
+#write blockquote p {
+  margin: 6px 0;
+}
+
+/* ==========================================================================
+   8. 水平分隔线 —— 1px 浅灰，无装饰
+   ========================================================================== */
+
+#write hr {
+  border: none;
+  border-top: 1px solid var(--border-color);
+  margin: 32px 0;
+}
+
+/* ==========================================================================
+   9. 代码 —— 行内代码与代码块
+   ========================================================================== */
+
+#write code,
+#write tt {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+}
+
+/* 行内代码：极浅灰背景、轻微圆角、无边框、文字保持深灰 */
+#write :not(pre) > code {
+  background: var(--inline-code-bg);
+  border-radius: var(--radius-sm);
+  padding: 2px 5px;
+  color: var(--text-color);
+}
+
+/* 代码块：浅灰背景、细边框、克制圆角、局部横向滚动 */
+#write pre,
+#write pre.md-fences {
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  margin: var(--p-spacing) 0;
+  overflow-x: auto;
+  line-height: 1.6;
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  color: var(--text-color);
+}
+
+#write pre code {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: inherit;
+  color: inherit;
+}
+
+/* 代码块语言标签：顶部左侧，小字号次级灰，下方一条浅色细分隔线；
+   无语言标识（无 lang 或空值）时不显示；Mermaid 图表块不显示。
+   标签位于滚动容器外（限高滚动的是内部 code / .CodeMirror）,
+   因此它是固定头部，不参与滚动 */
+#write pre.md-fences[lang]:not([lang='']):not(.md-fences-mermaid):not(.md-fences-advanced)::before {
+  content: attr(lang);
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  color: var(--code-lang-color);
+  padding-bottom: 8px;
+  margin: 0 0 12px;
+  border-bottom: 1px solid var(--code-border);
+}
+
+/* Typora 编辑器中代码块由 CodeMirror 渲染，每行是嵌套的 <pre class="CodeMirror-line">。
+   必须重置嵌套 pre，否则每一行都会继承代码块外观（背景/边框/内边距/外边距），
+   变成一行一个卡片。导出 HTML 无嵌套 pre，此规则不影响导出结果。 */
+#write pre pre,
+#write pre.CodeMirror-line,
+#write .CodeMirror pre {
+  background: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+  font-size: inherit;
+  line-height: inherit;
+  overflow: visible;
+}
+
+/* Typora 编辑态适配：
+   1. 代码块自动高度（覆盖 Typora 聚焦时设置的固定行高），
+      这样长代码块在限高后也能纵向滚动查看全部内容（见下方限高规则），
+      横向滚动仍由 CodeMirror 自己的 .CodeMirror-scroll 处理；
+   2. 隐藏聚焦时代码块右下角自带的语言 tooltip（语言已由顶部标签展示） */
+#write pre.md-fences.ty-contain-cm {
+  height: auto !important;
+  overflow: auto;
+}
+
+#write pre.md-fences .CodeMirror {
+  height: auto !important;
+}
+
+#write pre.md-fences .code-tooltip {
+  display: none;
+}
+
+/* 代码块选中颜色：CodeMirror 编辑态的选中区是自己画的覆盖层
+   （.CodeMirror-selected，默认蓝紫色），不吃原生 ::selection，
+   显式覆盖为主题选区色，与正文选中体验统一 */
+#write .CodeMirror-selected,
+#write .CodeMirror-focused .CodeMirror-selected {
+  background: var(--selection-bg) !important;
+}
+
+#write .CodeMirror-line::selection,
+#write .CodeMirror-line > span::selection,
+#write .CodeMirror-line > span > span::selection {
+  background: var(--selection-bg);
+}
+
+/* 代码块限高滚动——双轨：
+   ① 预览 / 导出结构（pre > code）：滚动容器是内部 code，标签天然在滚动区外，
+      构成固定头部，只有标签下方的内容滚动；
+   ② Typora 编辑态（ty-contain-cm）：CodeMirror 的 contain 机制把行高内联写在 pre，
+      限高/滚动只能施加在 pre 自身（配合 height:auto !important 覆盖内联高度）。
+      两套结构均已实测：子元素限高在 Typora 里会被 overflow:hidden 的 CodeMirror
+      包裹层静默裁切，既无滚动也无法编辑；pre 级限高则正常滚动。
+   阈值：约 24 行（24 × 1.6 = 38.4em，以代码字号计）。
+   （不做 hover/focus 展开：与限高滚动语义冲突；按钮控制需要 JS，纯主题无法实现。）
+   Mermaid / 高级图表块不限高，避免图形被截断。 */
+#write pre.md-fences:not(.md-fences-mermaid):not(.md-fences-advanced) > code {
+  display: block;
+  max-height: 38.4em;
+  overflow: auto;
+}
+
+#write pre.md-fences.ty-contain-cm:not(.md-fences-mermaid):not(.md-fences-advanced) {
+  max-height: 38.4em;
+}
+
+/* 编辑态标签钉顶：pre 是滚动容器，标签用 sticky 固定在顶部。
+   z-index:10 必须高于 CodeMirror 库给 .CodeMirror-scroll 的 z-index:3，
+   否则代码行会从标签上方穿过（早期“穿过突兀”的真正原因）。
+   两个关键点配合，实现“从第一像素就完全钉死 + 盖住滚动口顶端”：
+   ① 下方规则把 pre 的 padding-top 归零——sticky 的吸附基准不是滚动口
+      边缘，而是再向内缩掉滚动容器自身 padding 的矩形；只要 pre 还有
+      padding-top，标签吸附线就在内容盒顶部，要么留出一条永远盖不住
+      的缝（top:0），要么开头先跟随上滚一段才吸住（top:-16px）。
+   ② 标签自带 padding-top:16px 接管原留白：静止时文字位置与原先一致，
+      滚动时吸附线就是滚动口边缘，top:0 全程零位移，标签背景从第一
+      像素起盖住整个顶端。
+   背景遮两层：① var(--code-bg) 遮住从标签下方穿过的代码行；
+   ② 负 margin 拉宽 + 补偿 padding，把背景扩展到 pre 左右内边距条带 ——
+   Typora 实测 CodeMirror 文字会水平溢出内容盒约 11px，
+   若只盖内容盒宽度，穿行代码会从标签两侧漏出。
+   预览 / 导出结构无 .ty-contain-cm，不受此规则影响。 */
+#write pre.md-fences.ty-contain-cm[lang]:not([lang='']):not(.md-fences-mermaid):not(.md-fences-advanced)::before {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--code-bg);
+  margin-left: -16px;
+  margin-right: -16px;
+  padding-top: 16px;
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
+/* 配套规则：有语言标签的编辑态代码块去掉 pre 的 padding-top（见上），
+   让 sticky 吸附基准落在滚动口边缘；无标签（无 lang / 空 lang）及
+   图表块不受影响，保留原始留白 */
+#write pre.md-fences.ty-contain-cm[lang]:not([lang='']):not(.md-fences-mermaid):not(.md-fences-advanced) {
+  padding-top: 0;
+}
+
+/* 滚动链隔离：代码块内滚动到顶部/底部后，继续滚动不再直接驱动整个文档，
+   需将光标移出代码块才能滚动页面。
+   预览态滚动容器是内部 code，编辑态是 pre 自身与 CodeMirror 的滚动层。 */
+#write pre.md-fences,
+#write pre.md-fences > code,
+#write pre.md-fences .CodeMirror-scroll {
+  overscroll-behavior: contain;
+}
+
+/* 滚动条：代码块 / 表格 / 长公式等局部滚动区域，
+   细条 + 中性灰，融入主题表面风格；暗色单独校准 */
+#write pre,
+#write pre code,
+#write figure.md-table-fig,
+#write .katex-display,
+#write .mathjax-block {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+#write pre::-webkit-scrollbar,
+#write pre code::-webkit-scrollbar,
+#write figure.md-table-fig::-webkit-scrollbar,
+#write .katex-display::-webkit-scrollbar,
+#write .mathjax-block::-webkit-scrollbar {
+  height: 8px;
+  width: 8px;
+}
+
+#write pre::-webkit-scrollbar-track,
+#write pre code::-webkit-scrollbar-track,
+#write figure.md-table-fig::-webkit-scrollbar-track,
+#write .katex-display::-webkit-scrollbar-track,
+#write .mathjax-block::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+#write pre::-webkit-scrollbar-thumb,
+#write pre code::-webkit-scrollbar-thumb,
+#write figure.md-table-fig::-webkit-scrollbar-thumb,
+#write .katex-display::-webkit-scrollbar-thumb,
+#write .mathjax-block::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 999px;
+}
+
+#write pre::-webkit-scrollbar-thumb:hover,
+#write pre code::-webkit-scrollbar-thumb:hover,
+#write figure.md-table-fig::-webkit-scrollbar-thumb:hover,
+#write .katex-display::-webkit-scrollbar-thumb:hover,
+#write .mathjax-block::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+/* 语法高亮（highlight.js 导出 / 预览）——低饱和，类别语义固定 */
+#write .hljs-keyword,
+#write .hljs-selector-tag,
+#write .hljs-literal { color: var(--syntax-keyword); }
+
+#write .hljs-string,
+#write .hljs-attr { color: var(--syntax-string); }
+
+#write .hljs-title,
+#write .hljs-title.function_,
+#write .hljs-built_in { color: var(--syntax-function); }
+
+#write .hljs-comment,
+#write .hljs-quote { color: var(--syntax-comment); font-style: italic; }
+
+#write .hljs-number,
+#write .hljs-symbol { color: var(--syntax-number); }
+
+#write .hljs-type,
+#write .hljs-title.class_,
+#write .hljs-class .hljs-title { color: var(--syntax-function); }
+
+/* CodeMirror（Typora 编辑态代码块）使用同一套语义色 */
+.cm-s-inner .cm-keyword { color: var(--syntax-keyword); }
+.cm-s-inner .cm-string,
+.cm-s-inner .cm-attribute { color: var(--syntax-string); }
+.cm-s-inner .cm-variable-3,
+.cm-s-inner .cm-def { color: var(--syntax-function); }
+.cm-s-inner .cm-comment { color: var(--syntax-comment); font-style: italic; }
+.cm-s-inner .cm-number { color: var(--syntax-number); }
+
+/* ==========================================================================
+   10. 表格 —— 轻表头、细横线、无竖向网格
+      外框最宽 1700px，可超出正文栏。再宽的列在这个上限内横向滚动。
+      滚动容器是 figure：table 保持表格布局，列才对齐。
+   ========================================================================== */
+
+#write figure.md-table-fig {
+  display: flex;
+  align-items: flex-start;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 100%;
+  max-width: 100%;
+  margin: var(--p-spacing) 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+/* 从正文左缘向右最多到 1700px。窗口更窄时停在编辑区右缘，
+   避免 content 的 overflow-x:hidden 裁掉滚动条。 */
+#write > figure.md-table-fig {
+  --table-pane: 100vw;
+  max-width: min(var(--table-max-width), calc(var(--table-pane) / 2 + 50% - 20px));
+}
+
+.pin-outline #write > figure.md-table-fig {
+  --table-pane: calc(100vw - var(--sidebar-width, 0px));
+}
+
+#write figure.md-table-fig > table,
+#write table {
+  flex: 0 0 auto;
+  border-collapse: collapse;
+  display: table;
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+  margin: 0;
+  font-size: 0.9375rem;
+}
+
+#write th,
+#write td {
+  padding: 8px 12px;
+  border: none;
+  border-bottom: 1px solid var(--border-color);
+  text-align: left;
+  vertical-align: top;
+  color: var(--text-color);
+  /* 单格约 40em 换行；多列合计超过外框上限时横向滚动 */
+  max-width: 40em;
+}
+
+#write thead th {
+  background: var(--table-header-bg);
+  font-weight: 600;
+  border-bottom: 1px solid var(--border-color);
+}
+
+#write table th:first-child,
+#write table td:first-child {
+  padding-left: 12px;
+}
+
+/* 去掉 Typora 默认可能存在的外框与竖线 */
+#write table, #write th, #write td {
+  border-left: none;
+  border-right: none;
+}
+
+/* ==========================================================================
+   11. 图片 —— 居中、自适应、无装饰
+   ========================================================================== */
+
+#write img {
+  max-width: 100%;
+  height: auto;
+}
+
+#write .md-image {
+  display: block;
+  text-align: center;
+  margin: 16px 0;
+}
+
+#write .md-image > img,
+#write p > img:only-child {
+  display: inline-block;
+  margin: 0 auto;
+}
+
+/* ==========================================================================
+   12. 数学公式与 Mermaid —— 融入正文，无外框
+   ========================================================================== */
+
+#write .katex-display,
+#write .mathjax-block {
+  margin: 16px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+}
+
+#write .md-diagram,
+#write pre.md-fences-mermaid {
+  background: none;
+  border: none;
+  padding: 8px 0;
+  text-align: center;
+}
+
+#write .md-diagram svg {
+  max-width: 100%;
+  height: auto;
+}
+
+/* ==========================================================================
+   13. 脚注
+   ========================================================================== */
+
+#write .footnotes {
+  margin-top: 40px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-color);
+  font-size: 0.875em;
+  color: var(--text-secondary);
+}
+
+#write .footnotes li {
+  margin: 4px 0;
+}
+
+#write .footnote-ref a,
+#write .footnote-backref {
+  text-decoration: none;
+}
+
+/* ==========================================================================
+   14. 打印与 PDF 导出 —— 白底深字，结构优先
+   ========================================================================== */
+
+@media print {
+  :root {
+    --bg-color: #FFFFFF;
+    --text-color: #1D1D1F;
+    --link-color: #0066CC;
+    --code-bg: #F5F5F7;
+    --inline-code-bg: #F5F5F7;
+    --blockquote-bg: var(--code-bg);
+    --table-header-bg: #F5F5F7;
+  }
+
+  html {
+    background: #fff;
+  }
+
+  body, #write {
+    background: #fff;
+    color: #1D1D1F;
+  }
+
+  #write {
+    max-width: 100%;
+    padding: 0;
+  }
+
+  a {
+    color: #0066CC;
+  }
+
+  /* 避免标题与正文分离、代码与表格被拆页 */
+  #write h1, #write h2, #write h3,
+  #write h4, #write h5, #write h6 {
+    break-after: avoid-page;
+  }
+
+  /* 导出 / 打印：代码块完整输出，不受限高滚动影响；
+     同时取消编辑态标签的 sticky 钉顶（打印无滚动） */
+  #write pre.md-fences,
+  #write pre.md-fences > code,
+  #write pre.md-fences .CodeMirror,
+  #write pre.md-fences .CodeMirror-scroll {
+    max-height: none !important;
+    overflow: visible;
+  }
+
+  #write pre.md-fences.ty-contain-cm::before {
+    position: static;
+  }
+
+  #write pre, #write blockquote,
+  #write table, #write li {
+    break-inside: avoid-page;
+  }
+
+  #write figure.md-table-fig {
+    display: block;
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
+    overflow: visible;
+    padding-top: 0;
+  }
+
+  #write figure.md-table-fig > table,
+  #write table {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  #write th,
+  #write td {
+    max-width: none;
+  }
+
+  #write tr {
+    break-inside: avoid;
+  }
+}

@@ -4,6 +4,11 @@
 //! `contentLayoutRect` as the frame minus the title bar. Tile placement then
 //! grows the frame by that inset, so a bottom corner tile sticks out above
 //! the region macOS assigned.
+//!
+//! The override lives on the window class shared by every Tauri window. Windows
+//! with a standard title bar also use a full-size content view, and WebKit
+//! needs their original `contentLayoutRect` to keep the page below the title
+//! bar, so only transparent (overlay) title bars are adjusted.
 
 use std::ffi::c_void;
 use std::sync::Once;
@@ -63,7 +68,8 @@ unsafe extern "C-unwind" fn content_layout_rect(this: &AnyObject, cmd: Sel) -> C
         std::mem::transmute(original.implementation());
     let mut rect = unsafe { original(this, cmd) };
     let style_mask: NSUInteger = unsafe { msg_send![this, styleMask] };
-    if style_mask & FULL_SIZE_CONTENT_VIEW == 0 {
+    let overlay_titlebar: bool = unsafe { msg_send![this, titlebarAppearsTransparent] };
+    if style_mask & FULL_SIZE_CONTENT_VIEW == 0 || !overlay_titlebar {
         return rect;
     }
     let frame: CGRect = unsafe { msg_send![this, frame] };

@@ -14,9 +14,15 @@ export type FilesSettings = {
   visibleHiddenEntries: string[];
 };
 
+export type EditorSettings = {
+  inlineCodeHighlight: boolean;
+  codeBlockLineNumbers: boolean;
+};
+
 export type AppSettings = {
   terminal: TerminalSettings;
   files: FilesSettings;
+  editor: EditorSettings;
 };
 
 export type SystemFont = {
@@ -32,6 +38,10 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   files: {
     excludeHidden: true,
     visibleHiddenEntries: [],
+  },
+  editor: {
+    inlineCodeHighlight: true,
+    codeBlockLineNumbers: true,
   },
 };
 
@@ -89,6 +99,7 @@ export async function getAppSettings(): Promise<AppSettings> {
       excludeHidden: loaded.files?.excludeHidden ?? DEFAULT_APP_SETTINGS.files.excludeHidden,
       visibleHiddenEntries: loaded.files?.visibleHiddenEntries ?? [],
     },
+    editor: { ...DEFAULT_APP_SETTINGS.editor, ...loaded.editor },
   };
 }
 

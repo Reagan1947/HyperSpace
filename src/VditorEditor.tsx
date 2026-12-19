@@ -1,12 +1,28 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import Vditor from "vditor";
 import "vditor/dist/index.css";
 import {
+  APP_SETTINGS_CHANGED_EVENT,
+  DEFAULT_APP_SETTINGS,
+  getAppSettings,
+  type AppSettings,
+  type EditorSettings,
+} from "./appSettings";
+import {
+  armImageDebug,
+  describeEditorImages,
+  describeMarkdownImages,
+  describeSelection,
+  imageDebugArmed,
+  isHtmlImageBlock,
   isImagePath,
+  logEditorImages,
   markdownImage,
+  installEditorImageMenu,
   restoreImageMarkdown,
   rewriteEditorImages,
+  selectionTouchesImage,
 } from "./editorImages";
 import {
   createHyperSpaceRenderer,
@@ -17,8 +33,12 @@ import {
 import {
   annotateHeadingElements,
   headingLabelFromElement,
+  matchesHeadingAnchor,
   parseMarkdownHeadings,
 } from "./markdownNavigation";
+import { installCommentHighlight } from "./noteComments";
+import { MARKDOWN_OPTIONS, readingAnchorTarget, renderReadingView } from "./readingView";
+import { installTableToolbar } from "./tableToolbar";
 import type { ContentNode, MarkdownBookmark } from "./types";
 import { withOcticonsToolbarIcons } from "./vditorToolbarIcons";
 
@@ -37,9 +57,6 @@ export interface HyperSpaceVditorProps {
   onActiveHeadingChange?: (headingId: string | null) => void;
   onCursorChange?: (position: { line: number; column: number }) => void;
 }
-
-const NODE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-const HYPERSPACE_NODE_LINK = /^hyperspace:\/\/node\/([^/?#]+)/i;
 
 const REQUIRED_ASSETS = [
   "dist/index.css",
@@ -154,10 +171,6 @@ function cursorFromEditable(root: HTMLElement, selection: Selection) {
   return { line: lines.length, column: (lines.at(-1)?.length ?? 0) + 1 };
 }
 
-function openExternalUrl(href: string) {
-  window.open(href, "_blank", "noopener,noreferrer");
-}
-
 const ZWSP = "\u200b";
 
 function visibleText(value: string) {
@@ -166,6 +179,77 @@ function visibleText(value: string) {
 
 function markdownEquals(left: string, right: string) {
   return left === right || left.replace(/\n+$/, "") === right.replace(/\n+$/, "");
+}
+
+/** http(s) and protocol-relative URLs leave the note for another web page. */
+const EXTERNAL_LINK = /^(?:https?:)?\/\//i;
+
+function linkDestination(node: Element) {
+  const raw = (node.querySelector(":scope > .vditor-ir__marker--link")?.textContent ?? "")
+    .replace(/[\u200b\u200c\u200d\ufeff]/g, "")
+    .trim();
+  return raw.startsWith("<") && raw.endsWith(">") ? raw.slice(1, -1).trim() : raw;
+}
+
+function markEditorLink(node: HTMLElement) {
+  if (EXTERNAL_LINK.test(linkDestination(node))) node.dataset.linkKind = "external";
+  else delete node.dataset.linkKind;
+}
+
+function markEditorLinks(root: ParentNode) {
+  root.querySelectorAll<HTMLElement>(".vditor-ir__node[data-type='a']").forEach(markEditorLink);
+}
+
+function editorLinkFromEvent(event: Event, root: HTMLElement) {
+  const target = event.target instanceof Element ? event.target : null;
+  const link = target?.closest<HTMLElement>("[data-type='a']");
+  if (!link || !root.contains(link) || !link.closest(".vditor-ir")) return null;
+  return link;
+}
+
+function webLinkUrl(destination: string) {
+  if (!EXTERNAL_LINK.test(destination)) return null;
+  return destination.startsWith("//") ? `https:${destination}` : destination;
+}
+
+function unfoldHeading(surface: HTMLElement, heading: HTMLElement) {
+  const collapsed = collapsedBySurface.get(surface);
+  if (!collapsed?.size) return;
+  let changed = false;
+  for (const candidate of surface.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")) {
+    const id = candidate.dataset.hsHeadingId;
+    if (!id || !collapsed.has(id) || candidate === heading) continue;
+    if (headingSection(candidate).includes(heading)) {
+      collapsed.delete(id);
+      changed = true;
+    }
+  }
+  if (changed) applyHeadingFolds(surface, collapsed);
+}
+
+function jumpToHeadingAnchor(link: HTMLElement, anchor: string) {
+  const surface = link.closest<HTMLElement>("pre.vditor-reset");
+  if (!surface) return false;
+  const headings = [...surface.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")];
+  const heading = headings.find((candidate) => matchesHeadingAnchor(
+    candidate.dataset.hsHeadingId ?? "",
+    headingLabelFromElement(candidate),
+    anchor,
+  ));
+  if (!heading) return false;
+  unfoldHeading(surface, heading);
+  surface.focus();
+  placeCaretAtStart(heading);
+  heading.scrollIntoView({ block: "center", behavior: "smooth" });
+  return true;
+}
+
+async function openWebLink(url: string) {
+  if (isTauri()) {
+    await invoke("open_external_url", { url });
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
 }
 
 function editorSurface(root: HTMLElement) {
@@ -193,9 +277,16 @@ function isCollapsedInlineMarker(element: Element) {
   return true;
 }
 
+function isCollapsedImageNode(element: Element) {
+  return element.getAttribute("data-type") === "img"
+    && !element.classList.contains("vditor-ir__node--expand");
+}
+
 function skipIrLineSubtree(element: Element, allowPreview: boolean, reject: Element[] = []) {
   if (reject.some((node) => node === element || node.contains(element))) return true;
   if (element.closest(LINE_NUMBER_SKIP)) return true;
+  const image = element.closest("[data-type='img']");
+  if (image && image !== element && !image.classList.contains("vditor-ir__node--expand")) return true;
   if (isCollapsedInlineMarker(element)) return true;
   if (!allowPreview && element.closest(".vditor-ir__preview")) return true;
   return false;
@@ -206,7 +297,7 @@ function irLineFilter(allowPreview: boolean, reject: Element[] = []): NodeFilter
     acceptNode(node) {
       if (node instanceof Element) {
         if (skipIrLineSubtree(node, allowPreview, reject)) return NodeFilter.FILTER_REJECT;
-        if (node.tagName === "BR") return NodeFilter.FILTER_ACCEPT;
+        if (isCollapsedImageNode(node) || node.tagName === "BR") return NodeFilter.FILTER_ACCEPT;
         return NodeFilter.FILTER_SKIP;
       }
       const parent = node.parentElement;
@@ -231,6 +322,7 @@ type LineBox = { top: number; height: number };
 
 const FOLDED_SECTION_CLASS = "hyperspace-vditor__section-folded";
 const COLLAPSED_HEADING_CLASS = "hyperspace-vditor__heading-collapsed";
+const collapsedBySurface = new WeakMap<HTMLElement, Set<string>>();
 
 function pushLineBox(lines: LineBox[], rect: { top: number; height: number; width?: number } | null, originTop: number) {
   if (!rect || (rect.height < 1 && (rect.width ?? 1) < 1)) return;
@@ -310,7 +402,58 @@ function collectHeadingLineBoxes(element: HTMLElement, originTop: number, lines:
   }
 }
 
+function editorLineHeight(element: HTMLElement) {
+  const scope = element.closest(".vditor-reset") ?? element;
+  const style = window.getComputedStyle(scope);
+  const parsed = Number.parseFloat(style.lineHeight);
+  if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  const fontSize = Number.parseFloat(style.fontSize);
+  return Number.isFinite(fontSize) && fontSize > 0 ? fontSize * 1.75 : 28;
+}
+
+function imageContentLine(node: HTMLElement) {
+  const img = [...node.querySelectorAll("img")].find((item) => (
+    !item.classList.contains("hs-image-missing") && item.getBoundingClientRect().height >= 1
+  ));
+  const rect = (img ?? node).getBoundingClientRect();
+  const lineHeight = editorLineHeight(node);
+  if (rect.height < 1) {
+    return { top: node.getBoundingClientRect().top, height: lineHeight };
+  }
+  return { top: rect.top, height: Math.min(lineHeight, rect.height) };
+}
+
+function firstCollapsedImageLine(element: HTMLElement, reject: Element[] = []) {
+  const nodes = isCollapsedImageNode(element)
+    ? [element, ...element.querySelectorAll<HTMLElement>("[data-type='img']")]
+    : [...element.querySelectorAll<HTMLElement>("[data-type='img']")];
+  for (const node of nodes) {
+    if (!isCollapsedImageNode(node)) continue;
+    if (reject.some((blocked) => blocked === node || blocked.contains(node))) continue;
+    if (node.closest(`.${FOLDED_SECTION_CLASS}`)) continue;
+    return imageContentLine(node);
+  }
+  return null;
+}
+
+function soleCollapsedImage(element: HTMLElement) {
+  if (isCollapsedImageNode(element)) return element;
+  const images = [...element.querySelectorAll<HTMLElement>("[data-type='img']")]
+    .filter((node) => isCollapsedImageNode(node));
+  if (images.length !== 1) return null;
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement;
+      if (!parent || parent.closest("[data-type='img'], .vditor-ir__marker")) return NodeFilter.FILTER_REJECT;
+      const value = (node.nodeValue ?? "").replace(/[\u200b\u200c\u200d\ufeff\s]/g, "");
+      return value ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+    },
+  });
+  return walker.nextNode() ? null : images[0];
+}
+
 function firstLineBox(element: HTMLElement, reject: Element[] = []) {
+  const image = firstCollapsedImageLine(element, reject);
   const walker = document.createTreeWalker(
     element,
     NodeFilter.SHOW_TEXT,
@@ -320,8 +463,11 @@ function firstLineBox(element: HTMLElement, reject: Element[] = []) {
   while ((node = walker.nextNode())) {
     if (!(node instanceof Text)) continue;
     const rect = rectAtText(node, 0);
-    if (rect) return { top: rect.top, height: rect.height };
+    if (!rect) continue;
+    if (!image || rect.top + 1 < image.top) return { top: rect.top, height: rect.height };
+    break;
   }
+  if (image) return image;
   const box = element.getBoundingClientRect();
   const lineHeight = Number.parseFloat(window.getComputedStyle(element).lineHeight);
   const height = Number.isFinite(lineHeight) && lineHeight > 0
@@ -347,6 +493,11 @@ function collectTextLineBoxes(
   );
   let node: Node | null;
   while ((node = walker.nextNode())) {
+    if (node instanceof HTMLElement && isCollapsedImageNode(node)) {
+      pushLineBox(lines, imageContentLine(node), originTop);
+      pending = false;
+      continue;
+    }
     if (node instanceof Element) {
       pending = true;
       continue;
@@ -422,6 +573,11 @@ function collectIrBlockLines(element: HTMLElement, originTop: number, lines: Lin
     return;
   }
 
+  if (type === "html-block" && isHtmlImageBlock(element) && !element.classList.contains("vditor-ir__node--expand")) {
+    pushLineBox(lines, imageContentLine(element), originTop);
+    return;
+  }
+
   const fenced = type === "code-block"
     || type === "yaml-front-matter"
     || type === "math-block"
@@ -443,6 +599,12 @@ function collectIrBlockLines(element: HTMLElement, originTop: number, lines: Lin
         ?? element.querySelector<HTMLElement>(".vditor-ir__preview")
         ?? element;
     collectTextLineBoxes(target, originTop, lines, !expanded);
+    return;
+  }
+
+  const imageOnly = soleCollapsedImage(element);
+  if (imageOnly) {
+    pushLineBox(lines, imageContentLine(imageOnly), originTop);
     return;
   }
 
@@ -810,6 +972,7 @@ function installSourceLineNumbers(
     }
 
     annotateHeadingElements(root, getMarkdown());
+    collapsedBySurface.set(surface, collapsedHeadings);
     applyHeadingFolds(surface, collapsedHeadings);
 
     irGutter = ensureLineGutter(surface, "hyperspace-vditor__line-numbers hyperspace-vditor__line-numbers--ir");
@@ -898,6 +1061,8 @@ function installSourceLineNumbers(
     closeContextMenu();
     svGutter?.remove();
     irGutter?.remove();
+    const surface = root.querySelector<HTMLElement>(".vditor-ir pre.vditor-reset");
+    if (surface) collapsedBySurface.delete(surface);
   };
 }
 
@@ -1121,7 +1286,7 @@ function isThematicBreakProtected(node: Node) {
   ));
 }
 
-function yamlFrontMatterHost(element: HTMLElement) {
+function yamlFrontMatterHost(element: Element) {
   return element.closest<HTMLElement>('[data-type="yaml-front-matter"]');
 }
 
@@ -1210,7 +1375,7 @@ function hrAroundCaret(surface: HTMLElement, range: Range, key: string) {
   return null;
 }
 
-function removeHr(hr: HTMLElement, surface: HTMLElement) {
+function removeHr(hr: Element, surface: HTMLElement) {
   const previous = hr.previousElementSibling;
   const next = hr.nextElementSibling;
   hr.remove();
@@ -1327,29 +1492,150 @@ function handleEnterAtDocumentEnd(event: KeyboardEvent, root: HTMLElement) {
 
 type ImportedEditorImage = { markdownPath: string; absolutePath: string };
 
-function editorDropPoint(position: { x: number; y: number }, mount: HTMLElement) {
-  const scale = window.devicePixelRatio || 1;
-  const editor = mount.closest(".editor") ?? mount;
-  const rect = editor.getBoundingClientRect();
-  for (const point of [
-    { x: position.x / scale, y: position.y / scale },
-    position,
-  ]) {
-    const inside = point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom;
-    if (inside) return point;
+/** Vditor keeps every mode's surface in the DOM and hides the inactive ones. */
+function editableSurface(mount: HTMLElement) {
+  const surfaces = mount.querySelectorAll<HTMLElement>(".vditor-ir > .vditor-reset, .vditor-wysiwyg > .vditor-reset, .vditor-sv");
+  return [...surfaces].find((surface) => surface.getClientRects().length > 0) ?? null;
+}
+
+function caretRangeAt(x: number, y: number) {
+  const ranged = document.caretRangeFromPoint?.(x, y);
+  if (ranged) return ranged;
+  const position = document.caretPositionFromPoint?.(x, y);
+  if (!position?.offsetNode) return null;
+  const range = document.createRange();
+  range.setStart(position.offsetNode, position.offset);
+  range.collapse(true);
+  return range;
+}
+
+function rangeInSurface(surface: HTMLElement, x: number, y: number) {
+  const hit = caretRangeAt(x, y);
+  if (hit && (hit.startContainer === surface || surface.contains(hit.startContainer))) return hit;
+
+  const target = document.elementFromPoint(x, y);
+  const rect = surface.getBoundingClientRect();
+  const overSurface = x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+  if (!(target instanceof Element) || !surface.contains(target)) {
+    if (!overSurface) return null;
+    const range = document.createRange();
+    range.selectNodeContents(surface);
+    range.collapse(false);
+    return range;
   }
-  if (mount.contains(document.activeElement)) return { x: rect.left + 8, y: rect.top + 8 };
+
+  const block = target.closest<HTMLElement>("p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, table, hr");
+  const anchor = block && surface.contains(block) ? block : null;
+  const range = document.createRange();
+  if (!anchor) {
+    range.selectNodeContents(surface);
+    range.collapse(false);
+    return range;
+  }
+  const blockRect = anchor.getBoundingClientRect();
+  if (y >= blockRect.top + blockRect.height / 2) range.setStartAfter(anchor);
+  else range.setStartBefore(anchor);
+  range.collapse(true);
+  return range;
+}
+
+function locateDrop(position: { x: number; y: number }, mount: HTMLElement) {
+  const surface = editableSurface(mount);
+  if (!surface) return null;
+  const scale = window.devicePixelRatio || 1;
+  // macOS hands back CSS points. Windows hands back physical pixels.
+  const mac = /Mac|iPhone|iPad/.test(navigator.userAgent);
+  const points = mac
+    ? [position, { x: position.x / scale, y: position.y / scale }]
+    : [{ x: position.x / scale, y: position.y / scale }, position];
+  for (const point of points) {
+    const range = rangeInSurface(surface, point.x, point.y);
+    if (range) return { range, y: point.y };
+  }
   return null;
 }
 
-function focusEditorAt(mount: HTMLElement, point: { x: number; y: number }) {
-  const surface = mount.querySelector<HTMLElement>(".vditor-ir, .vditor-wysiwyg, textarea");
-  surface?.focus();
-  const range = document.caretRangeFromPoint?.(point.x, point.y);
-  if (!range || !mount.contains(range.startContainer)) return;
+const DROP_CARET_HEIGHT = 28;
+
+function fitCaret(left: number, top: number, height: number, y: number) {
+  const nextHeight = Math.min(Math.max(height, 16), DROP_CARET_HEIGHT);
+  const nextTop = height <= DROP_CARET_HEIGHT
+    ? top
+    : Math.min(Math.max(y - nextHeight / 2, top), top + height - nextHeight);
+  return { left, top: nextTop, height: nextHeight };
+}
+
+function caretElement(node: Node, offset: number) {
+  if (node instanceof Element) {
+    const next = node.childNodes[offset];
+    const previous = node.childNodes[offset - 1];
+    if (next instanceof Element) return next;
+    if (previous instanceof Element) return previous;
+    return node;
+  }
+  return node.parentElement;
+}
+
+/** Box for the caret a native file drag cannot move. Tall targets (an image,
+ *  a table) keep a one-line caret near the pointer instead of spanning the block. */
+function caretBox(range: Range, y: number) {
+  const collapsed = range.cloneRange();
+  collapsed.collapse(true);
+  const node = collapsed.startContainer;
+  const offset = collapsed.startOffset;
+
+  if (node instanceof Text) {
+    const length = node.nodeValue?.length ?? 0;
+    if (length > 0) {
+      const atEnd = offset >= length;
+      const rect = rectAtText(node, atEnd ? length - 1 : offset);
+      if (rect) return fitCaret(atEnd ? rect.right : rect.left, rect.top, rect.height, y);
+    }
+  }
+
+  for (const rect of collapsed.getClientRects()) {
+    if (rect.height >= 1) return fitCaret(rect.left, rect.top, rect.height, y);
+  }
+
+  const element = caretElement(node, offset);
+  if (!element) return null;
+  const block = element.closest<HTMLElement>("p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, td, th, hr") ?? element;
+  const box = block.getBoundingClientRect();
+  if (box.height < 1 && box.width < 1) return null;
+  const style = window.getComputedStyle(block);
+  const padLeft = Number.parseFloat(style.paddingLeft) || 0;
+  const padTop = Number.parseFloat(style.paddingTop) || 0;
+  let lineHeight = Number.parseFloat(style.lineHeight);
+  if (!Number.isFinite(lineHeight) || lineHeight <= 0) lineHeight = DROP_CARET_HEIGHT;
+  const atEnd = node instanceof Element && offset >= node.childNodes.length;
+  const top = atEnd ? Math.max(box.top, box.bottom - lineHeight) : box.top + padTop;
+  return fitCaret(box.left + padLeft, top, lineHeight, y);
+}
+
+function placeEditorCaret(instance: Vditor | null, range: Range) {
+  if (!range.startContainer.isConnected) return;
+  const ir = (instance as Vditor & {
+    vditor?: { ir?: { range?: Range; element?: HTMLElement } };
+  }).vditor?.ir;
+  const stored = range.cloneRange();
+  if (ir) ir.range = stored;
+  const owner = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
+  const surface = ir?.element ?? owner?.closest<HTMLElement>(".vditor-reset");
+  surface?.focus({ preventScroll: true });
   const selection = document.getSelection();
-  selection?.removeAllRanges();
-  selection?.addRange(range);
+  if (!selection) return;
+  const next = stored.cloneRange();
+  next.collapse(true);
+  selection.removeAllRanges();
+  try {
+    selection.addRange(next);
+  } catch {
+    /* Vditor falls back to the range stored above. */
+  }
+  const anchor = selection.anchorNode;
+  if (surface && (!anchor || (anchor !== surface && !surface.contains(anchor)))) {
+    selection.collapse(next.startContainer, next.startOffset);
+  }
 }
 
 function isTauri() {
@@ -1367,6 +1653,45 @@ function readFileAsDataUrl(file: File) {
   });
 }
 
+/* The editor remounts per note, so the last known settings are kept to avoid
+   flashing the defaults on every switch. */
+let lastEditorSettings: EditorSettings = DEFAULT_APP_SETTINGS.editor;
+
+function useEditorSettings() {
+  const [settings, setSettings] = useState(lastEditorSettings);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let stopListening: (() => void) | undefined;
+    const apply = (next: AppSettings) => {
+      if (disposed) return;
+      lastEditorSettings = { ...DEFAULT_APP_SETTINGS.editor, ...next.editor };
+      setSettings(lastEditorSettings);
+    };
+
+    void getAppSettings().then(apply).catch((cause) => {
+      console.warn("Failed to load editor settings", cause);
+    });
+    void import("@tauri-apps/api/event")
+      .then(({ listen }) => listen<AppSettings>(APP_SETTINGS_CHANGED_EVENT, (event) => apply(event.payload)))
+      .then((stop) => {
+        if (disposed) stop();
+        else stopListening = stop;
+      });
+
+    return () => {
+      disposed = true;
+      stopListening?.();
+    };
+  }, []);
+
+  return settings;
+}
+
+/** Every note mounts its own editor; reading mode carries over between them. */
+let readingModeOn = false;
+
 export function HyperSpaceVditor({
   pageId,
   value,
@@ -1382,8 +1707,11 @@ export function HyperSpaceVditor({
   onActiveHeadingChange,
   onCursorChange,
 }: HyperSpaceVditorProps) {
+  const editorSettings = useEditorSettings();
   const hostRef = useRef<HTMLDivElement>(null);
+  const readerRef = useRef<HTMLDivElement>(null);
   const instanceRef = useRef<Vditor | null>(null);
+  const tableToolbarRef = useRef<ReturnType<typeof installTableToolbar> | null>(null);
   const readyRef = useRef(false);
   const valueRef = useRef(value);
   const projectPathRef = useRef(projectPath);
@@ -1403,7 +1731,11 @@ export function HyperSpaceVditor({
   const [error, setError] = useState<string | null>(null);
   const [rebuildKey, setRebuildKey] = useState(0);
   const [ready, setReady] = useState(false);
+  const [reading, setReading] = useState(readingModeOn);
+  const [readingError, setReadingError] = useState<string | null>(null);
+  const readingRef = useRef(reading);
 
+  readingRef.current = reading;
   valueRef.current = value;
   projectPathRef.current = projectPath;
   notePathRef.current = notePath ?? "";
@@ -1446,6 +1778,7 @@ export function HyperSpaceVditor({
       refreshHyperSpaceEmbeds(mount, context);
       annotateHeadingElements(mount, valueRef.current);
       rewriteEditorImages(mount, projectPathRef.current, notePathRef.current);
+      markEditorLinks(mount);
       ensureTrailingParagraph(mount);
     };
 
@@ -1454,9 +1787,10 @@ export function HyperSpaceVditor({
       tip?.show?.(message);
     };
 
-    const insertImageMarkdown = (label: string, markdownPath: string) => {
+    const insertImageMarkdown = (label: string, markdownPath: string, at?: Range) => {
       const instance = instanceRef.current;
       if (!instance || readOnlyRef.current) return;
+      if (at) placeEditorCaret(instance, at);
       instance.insertValue(`${markdownImage(label, markdownPath)}\n`);
       mount.querySelectorAll(".vditor-ir__node--expand[data-type='img']").forEach((node) => {
         node.classList.remove("vditor-ir__node--expand");
@@ -1505,19 +1839,11 @@ export function HyperSpaceVditor({
       }
     };
 
-    const handleLink = (rawHref: string) => {
-      const href = rawHref.trim();
-      if (!href) return;
-      const hyperspace = href.match(HYPERSPACE_NODE_LINK);
-      if (hyperspace) {
-        const nodeId = decodeURIComponent(hyperspace[1]);
-        if (NODE_ID_PATTERN.test(nodeId)) onNavigateRef.current(nodeId);
-        return;
-      }
-      if (/^https?:\/\//i.test(href)) {
-        openExternalUrl(href);
-        return;
-      }
+    const recordHistory = () => {
+      const internal = (instanceRef.current as {
+        vditor?: { undo?: { addToUndoStack?: (vditor: unknown) => void } };
+      } | null)?.vditor;
+      internal?.undo?.addToUndoStack?.(internal);
     };
 
     const boot = async () => {
@@ -1556,13 +1882,21 @@ export function HyperSpaceVditor({
               },
             },
             "|", "undo", "redo", "edit-mode", "both",
+            {
+              name: "reading-mode",
+              tip: "阅读模式",
+              click: () => {
+                readingModeOn = !readingRef.current;
+                setReading(readingModeOn);
+              },
+            },
           ]),
           preview: {
             delay: 300,
-            maxWidth: 700,
+            maxWidth: 825,
             hljs: { enable: true, lineNumber: true },
             math: { engine: "KaTeX" },
-            markdown: { mark: true, sup: true, sub: true, sanitize: true, toc: false },
+            markdown: MARKDOWN_OPTIONS,
             // An empty content theme stops Vditor from appending its GitHub
             // stylesheets to <head>, where they would outrank styles.css.
             theme: { current: "" },
@@ -1594,12 +1928,8 @@ export function HyperSpaceVditor({
               return null;
             },
           },
-          link: {
-            isOpen: false,
-            click: (element) => {
-              handleLink(element.getAttribute("href") ?? element.textContent ?? "");
-            },
-          },
+          link: { isOpen: false },
+          image: { isPreview: false },
           customRenders: [createHyperSpaceRenderer(context)],
           after: () => {
             if (disposed) {
@@ -1620,6 +1950,11 @@ export function HyperSpaceVditor({
             }
             refreshDerived();
             decorateToolbar(mount);
+            tableToolbarRef.current = installTableToolbar(mount, {
+              readOnly: () => readOnlyRef.current,
+              recordHistory,
+              persist: persistEditor,
+            });
             readyRef.current = true;
             setReady(true);
             setError(null);
@@ -1629,9 +1964,26 @@ export function HyperSpaceVditor({
           },
           input: (markdown) => {
             if (disposed || !readyRef.current || applyingExternalRef.current) return;
+            const rawMarkdown = markdown;
             markdown = restoreImageMarkdown(markdown);
+            if (imageDebugArmed()) {
+              logEditorImages("vditor-input", {
+                rawImages: describeMarkdownImages(rawMarkdown),
+                restoredImages: describeMarkdownImages(markdown),
+                restoredChanged: rawMarkdown !== markdown,
+                equalsSaved: markdownEquals(markdown, valueRef.current),
+                dom: describeEditorImages(mount),
+              });
+            }
+            const logAfterRefresh = () => {
+              if (!imageDebugArmed()) return;
+              logEditorImages("after-refresh", { dom: describeEditorImages(mount) });
+            };
             if (markdownEquals(markdown, valueRef.current)) {
-              window.requestAnimationFrame(refreshDerived);
+              window.requestAnimationFrame(() => {
+                refreshDerived();
+                logAfterRefresh();
+              });
               return;
             }
             valueRef.current = markdown;
@@ -1639,6 +1991,7 @@ export function HyperSpaceVditor({
             onChangeRef.current(markdown);
             window.requestAnimationFrame(() => {
               refreshDerived();
+              logAfterRefresh();
               reportCaret();
             });
           },
@@ -1723,18 +2076,107 @@ export function HyperSpaceVditor({
           else placeCaretAtStart(next);
         }
       }
-      const anchor = target?.closest("a[href]");
-      if (!(anchor instanceof HTMLAnchorElement) || !mount.contains(anchor)) return;
-      const href = anchor.getAttribute("href") ?? "";
-      if (!href || href.startsWith("#")) return;
-      event.preventDefault();
-      handleLink(href);
     };
+    const onBeforeImageDelete = (event: Event) => {
+      if (!(event instanceof InputEvent) || event.isComposing) return;
+      const deleting = event.inputType.startsWith("delete");
+      const replacing = event.inputType.startsWith("insert");
+      if (!deleting && !replacing) return;
+      const selection = document.getSelection();
+      if (!selection?.rangeCount || !selection.anchorNode || !mount.contains(selection.anchorNode)) return;
+      const range = selection.getRangeAt(0);
+      if (replacing && range.collapsed) return;
+      if (!selectionTouchesImage(mount, range)) return;
+      armImageDebug();
+      logEditorImages("before-delete", {
+        inputType: event.inputType,
+        selection: describeSelection(range),
+        dom: describeEditorImages(mount),
+      });
+    };
+    const onAfterImageDelete = (event: Event) => {
+      if (!(event instanceof InputEvent) || !imageDebugArmed()) return;
+      logEditorImages("after-spin", {
+        inputType: event.inputType,
+        dom: describeEditorImages(mount),
+      });
+    };
+    mount.addEventListener("beforeinput", onBeforeImageDelete, true);
     mount.addEventListener("keydown", onEditorKeydown, true);
+    mount.addEventListener("input", onAfterImageDelete);
     mount.addEventListener("input", onThematicBreak);
     mount.addEventListener("keyup", onThematicBreakKey);
     mount.addEventListener("mouseup", onPointer);
     mount.addEventListener("click", onClick);
+    const syncLinkFollowCursor = (event: KeyboardEvent) => {
+      mount.classList.toggle("is-link-follow", event.metaKey);
+    };
+    const clearLinkFollowCursor = () => mount.classList.remove("is-link-follow");
+    window.addEventListener("keydown", syncLinkFollowCursor);
+    window.addEventListener("keyup", syncLinkFollowCursor);
+    window.addEventListener("blur", clearLinkFollowCursor);
+    const onLinkFollowMouseDown = (event: MouseEvent) => {
+      if (event.button !== 0 || !event.metaKey) return;
+      if (!editorLinkFromEvent(event, mount)) return;
+      event.preventDefault();
+    };
+    // Vditor returns before expandMarker on a collapsed link, so the `[text](url)`
+    // never opens for editing. Mark it expanded before that handler runs, and
+    // put it back if expandMarker clears the class when the caret is still inside.
+    // Command-click follows the link instead: web pages open in the browser,
+    // and `#anchors` scroll to the matching heading.
+    const expandEditorLink = (event: MouseEvent) => {
+      if (event.button !== 0) return;
+      const link = editorLinkFromEvent(event, mount);
+      if (!link) return;
+      if (event.metaKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        const destination = linkDestination(link);
+        const url = webLinkUrl(destination);
+        if (url) {
+          void openWebLink(url).catch((cause: unknown) => {
+            showEditorTip(cause instanceof Error ? cause.message : "无法在浏览器中打开");
+          });
+          return;
+        }
+        if (destination.startsWith("#") && jumpToHeadingAnchor(link, destination)) reportCaret();
+        return;
+      }
+      if (event.target instanceof Element && event.target.closest("[data-type='img']")) return;
+      markEditorLink(link);
+      const selection = document.getSelection();
+      if (!selection?.focusNode || !link.contains(selection.focusNode)) {
+        const label = link.querySelector(".vditor-ir__link");
+        const text = label?.firstChild;
+        const range = document.createRange();
+        if (text) range.setStart(text, text.textContent?.length ?? 0);
+        else range.selectNodeContents(link);
+        range.collapse(true);
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      }
+      link.classList.add("vditor-ir__node--expand");
+      window.setTimeout(() => {
+        if (!link.isConnected) {
+          markEditorLinks(mount);
+          return;
+        }
+        link.classList.add("vditor-ir__node--expand");
+        markEditorLink(link);
+      }, 0);
+    };
+    mount.addEventListener("mousedown", onLinkFollowMouseDown, true);
+    mount.addEventListener("click", expandEditorLink, true);
+    const removeImageMenu = installEditorImageMenu(mount, {
+      readOnly: () => readOnlyRef.current,
+      projectPath: () => projectPathRef.current,
+      notePath: () => notePathRef.current,
+      tip: showEditorTip,
+      recordHistory,
+      persist: persistEditor,
+    });
+    const removeCommentHighlight = installCommentHighlight(mount);
     const removeSourceLineNumbers = installSourceLineNumbers(
       mount,
       () => valueRef.current,
@@ -1750,24 +2192,85 @@ export function HyperSpaceVditor({
     popovers.observe(mount, { childList: true, subtree: true });
 
     let unlistenDrop: (() => void) | undefined;
+    const dropCaret = document.createElement("div");
+    dropCaret.className = "hyperspace-image-drop-caret";
+    dropCaret.setAttribute("aria-hidden", "true");
+    let imageDrag = false;
+    let caretFrame = 0;
+    let caretPoint: { x: number; y: number } | null = null;
+    const hideDropCaret = () => {
+      caretPoint = null;
+      if (caretFrame) cancelAnimationFrame(caretFrame);
+      caretFrame = 0;
+      dropCaret.classList.remove("is-on");
+    };
+    const paintDropCaret = () => {
+      caretFrame = 0;
+      const point = caretPoint;
+      if (!point || !imageDrag || readOnlyRef.current) {
+        dropCaret.classList.remove("is-on");
+        return;
+      }
+      const located = locateDrop(point, mount);
+      const box = located ? caretBox(located.range, located.y) : null;
+      if (!box || box.left < -2 || box.left > window.innerWidth || box.top > window.innerHeight || box.top + box.height < 0) {
+        dropCaret.classList.remove("is-on");
+        return;
+      }
+      dropCaret.classList.add("is-on");
+      dropCaret.style.left = `${Math.round(box.left) - 1}px`;
+      dropCaret.style.top = `${Math.round(box.top)}px`;
+      dropCaret.style.height = `${Math.round(box.height)}px`;
+    };
+    const scheduleDropCaret = (position: { x: number; y: number }) => {
+      caretPoint = position;
+      if (caretFrame) return;
+      caretFrame = window.requestAnimationFrame(paintDropCaret);
+    };
     if (isTauri()) {
+      document.body.append(dropCaret);
       void import("@tauri-apps/api/webview").then(({ getCurrentWebview }) => {
         if (disposed) return;
         return getCurrentWebview().onDragDropEvent((event) => {
-          if (disposed || event.payload.type !== "drop" || readOnlyRef.current) return;
-          const point = editorDropPoint(event.payload.position, mount);
-          if (!point) return;
-          const images = event.payload.paths.filter(isImagePath);
+          if (disposed) return;
+          const payload = event.payload;
+          if (payload.type === "leave") {
+            imageDrag = false;
+            hideDropCaret();
+            return;
+          }
+          if (readOnlyRef.current || readingRef.current) {
+            imageDrag = false;
+            hideDropCaret();
+            return;
+          }
+          if (payload.type === "enter") {
+            imageDrag = payload.paths.some(isImagePath);
+            if (imageDrag) scheduleDropCaret(payload.position);
+            else hideDropCaret();
+            return;
+          }
+          if (payload.type === "over") {
+            if (imageDrag) scheduleDropCaret(payload.position);
+            return;
+          }
+          if (payload.type !== "drop") return;
+          imageDrag = false;
+          hideDropCaret();
+          const located = locateDrop(payload.position, mount);
+          if (!located) return;
+          const images = payload.paths.filter(isImagePath);
           if (!images.length) return;
           lastNativeImageDrop = Date.now();
-          focusEditorAt(mount, point);
           void (async () => {
             let failure = "";
             let inserted = 0;
+            let at: Range | undefined = located.range;
             for (const path of images) {
               try {
                 const image = await importImagePath(path);
-                insertImageMarkdown(image.label, image.markdownPath);
+                insertImageMarkdown(image.label, image.markdownPath, at);
+                at = undefined;
                 inserted += 1;
               } catch (cause) {
                 failure = cause instanceof Error ? cause.message : String(cause);
@@ -1785,14 +2288,27 @@ export function HyperSpaceVditor({
     return () => {
       disposed = true;
       unlistenDrop?.();
+      hideDropCaret();
+      dropCaret.remove();
       window.clearTimeout(failTimer);
       popovers.disconnect();
+      mount.removeEventListener("beforeinput", onBeforeImageDelete, true);
       mount.removeEventListener("keydown", onEditorKeydown, true);
+      mount.removeEventListener("input", onAfterImageDelete);
       mount.removeEventListener("input", onThematicBreak);
       mount.removeEventListener("keyup", onThematicBreakKey);
       mount.removeEventListener("mouseup", onPointer);
       mount.removeEventListener("click", onClick);
+      mount.removeEventListener("mousedown", onLinkFollowMouseDown, true);
+      mount.removeEventListener("click", expandEditorLink, true);
+      window.removeEventListener("keydown", syncLinkFollowCursor);
+      window.removeEventListener("keyup", syncLinkFollowCursor);
+      window.removeEventListener("blur", clearLinkFollowCursor);
+      tableToolbarRef.current?.remove();
+      tableToolbarRef.current = null;
+      removeImageMenu();
       removeSourceLineNumbers();
+      removeCommentHighlight();
       destroyMount(instance ?? instanceRef.current);
     };
   }, [pageId, rebuildKey]);
@@ -1825,6 +2341,7 @@ export function HyperSpaceVditor({
       const host = hostRef.current;
       if (host) {
         rewriteEditorImages(host, projectPathRef.current, notePathRef.current);
+        markEditorLinks(host);
         ensureTrailingParagraph(host);
       }
     }, 80);
@@ -1839,9 +2356,11 @@ export function HyperSpaceVditor({
       echoedMarkdownRef.current = valueRef.current;
       onChangeRef.current(valueRef.current);
       instance.disabled();
+      tableToolbarRef.current?.refresh();
       return;
     }
     instance.enable();
+    tableToolbarRef.current?.refresh();
   }, [readOnly]);
 
   useEffect(() => {
@@ -1849,6 +2368,71 @@ export function HyperSpaceVditor({
     if (!readyRef.current || !instance) return;
     instance.setTheme(theme === "dark" ? "dark" : "classic");
   }, [theme]);
+
+  // The editor stays mounted under the reading copy, with its undo stack, but
+  // nothing in it can take focus or a click until reading mode is switched off.
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || !ready) return;
+    const content = host.querySelector<HTMLElement>(".vditor-content");
+    if (content) content.inert = reading;
+    for (const item of host.querySelectorAll<HTMLElement>(".vditor-toolbar > *")) {
+      const toggle = item.querySelector<HTMLElement>(':scope > button[data-type="reading-mode"]');
+      if (!toggle) {
+        item.inert = reading;
+        continue;
+      }
+      toggle.classList.toggle("vditor-menu--current", reading);
+      toggle.setAttribute("aria-pressed", String(reading));
+    }
+    if (reading) readerRef.current?.focus({ preventScroll: true });
+  }, [reading, ready]);
+
+  useEffect(() => {
+    const reader = readerRef.current;
+    if (!reader || !reading || !ready) return;
+    let current = true;
+    setReadingError(null);
+    renderReadingView(reader, value, {
+      cdn: vditorCdn(),
+      dark: theme === "dark",
+      projectPath,
+      notePath: notePath ?? "",
+      embeds: {
+        getNodes: () => nodesRef.current,
+        onNavigateNode: (nodeId) => onNavigateRef.current(nodeId),
+      },
+      isCurrent: () => current,
+    }).catch((cause: unknown) => {
+      if (current) setReadingError(cause instanceof Error ? cause.message : String(cause));
+    });
+    return () => { current = false; };
+  }, [reading, ready, value, theme, projectPath, notePath, nodes]);
+
+  // An empty reader keeps heading lookups from finding a stale copy.
+  useEffect(() => {
+    if (!reading) readerRef.current?.replaceChildren();
+  }, [reading]);
+
+  // A plain <a> would navigate the app window itself away.
+  const onReaderLink = (event: ReactMouseEvent<HTMLDivElement>) => {
+    const link = event.target instanceof Element ? event.target.closest("a") : null;
+    if (!link) return;
+    event.preventDefault();
+    if (event.button !== 0) return;
+    const href = link.getAttribute("href") ?? link.getAttribute("xlink:href") ?? "";
+    const url = webLinkUrl(href);
+    if (url) {
+      void openWebLink(url).catch((cause: unknown) => {
+        const tip = instanceRef.current?.vditor.tip as { show?: (html: string) => void } | undefined;
+        tip?.show?.(cause instanceof Error ? cause.message : "无法在浏览器中打开");
+      });
+      return;
+    }
+    if (href.startsWith("#")) {
+      readingAnchorTarget(event.currentTarget, href)?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  };
 
   useEffect(() => {
     const host = hostRef.current;
@@ -1883,8 +2467,15 @@ export function HyperSpaceVditor({
     );
   }
 
+  const className = [
+    "hyperspace-vditor",
+    !editorSettings.inlineCodeHighlight && "is-inline-code-plain",
+    !editorSettings.codeBlockLineNumbers && "is-code-line-numbers-hidden",
+    reading && ready && "is-reading",
+  ].filter(Boolean).join(" ");
+
   return (
-    <div className="hyperspace-vditor">
+    <div className={className}>
       {!ready && (
         <div className="hyperspace-vditor__pending">
           {value.trim()
@@ -1892,6 +2483,19 @@ export function HyperSpaceVditor({
             : <p className="hyperspace-vditor__placeholder">开始记录…</p>}
         </div>
       )}
+      {/* Ahead of the editor in the DOM, so outline jumps reach the visible copy first. */}
+      {reading && ready && readingError && (
+        <p className="hyperspace-vditor__reader-error">阅读模式渲染失败：{readingError}</p>
+      )}
+      <div
+        className="hyperspace-vditor__reader"
+        ref={readerRef}
+        hidden={!reading || !ready}
+        tabIndex={0}
+        aria-label="阅读模式"
+        onClick={onReaderLink}
+        onAuxClick={onReaderLink}
+      />
       <div className={`hyperspace-vditor__host${ready ? " is-ready" : ""}`} ref={hostRef} />
     </div>
   );
